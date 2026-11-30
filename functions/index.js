@@ -118,7 +118,7 @@ exports.onComment = onDocumentCreated("comments/{id}", async e => {
   await notify(L.commentRecipients(c), { tag: "comment-" + c.itemId, title: `${c.by} commented on a gift for ${c.for}`, body: String(c.text || "").slice(0, 140) });
 });
 exports.onItemUpdate = onDocumentUpdated("items/{id}", async e => {
-  for (const m of L.itemUpdateMessages(e.data.before.data() || {}, e.data.after.data() || {})) await notify(m.to, m);
+  for (const m of L.itemUpdateMessages(e.data.before.data() || {}, e.data.after.data() || {}, e.params.id)) await notify(m.to, m);
 });
 exports.onPayment = onDocumentCreated("payments/{id}", async e => {
   const p = e.data && e.data.data(); if (!p || !L.PEOPLE.includes(p.to)) return;
@@ -147,8 +147,8 @@ async function keyOwner(req) {
   return { name, uid: t.uid };
 }
 async function world() {
-  const [items, prefs, cfg] = await Promise.all([db.collection("items").get(), db.collection("prefs").get(), db.doc("config/main").get()]);
-  return { items: items.docs.map(d => Object.assign({ id: d.id }, d.data())), prefs: Object.fromEntries(prefs.docs.map(d => [d.id, d.data()])), config: cfg.exists ? cfg.data() : null };
+  const [items, prefs, cfg, answers] = await Promise.all([db.collection("items").get(), db.collection("prefs").get(), db.doc("config/main").get(), db.collection("answers").get()]);
+  return { items: items.docs.map(d => Object.assign({ id: d.id }, d.data())), prefs: Object.fromEntries(prefs.docs.map(d => [d.id, d.data()])), config: cfg.exists ? cfg.data() : null, answers: answers.docs.map(d => d.data()) };
 }
 /* Saves an idea on a member's behalf; 100 a day per person is plenty for a family and stops a runaway client. */
 async function addItem(who, item) {

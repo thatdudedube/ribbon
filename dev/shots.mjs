@@ -53,9 +53,24 @@ await nav("#/you/connect"); await shot("19-connect-claude-and-chrome", true);
 await nav("#/profile/Chioma"); await shot("20-gift-profile", true);
 await nav("#/search"); await page.fill("#srch", "lamp"); await shot("21-search");
 await nav("#/item/d10"); await tap('[data-act="bought"]'); await page.waitForTimeout(350); await shot("22-mark-as-bought-sheet");
+/* Quick questions come after everything else on the sample data, since answering changes the profile and home pages. */
+await page.keyboard.press("Escape"); await page.waitForTimeout(300);
+await nav("#/"); await tap(".qopt"); await page.waitForTimeout(300); await tap("#qw-lot"); await page.waitForTimeout(300); await page.locator(".qhome").scrollIntoViewIfNeeded(); await shot("26-question-answered-on-home");
+await nav("#/questions"); await shot("27-questions");
+await nav("#/questions/mine"); await shot("28-your-answers", true);
+await nav("#/questions/ask"); await tap('[data-act="askkind"][data-k="own"]'); await shot("29-ask-a-question");
 await open("?demo&proposal", "#/money/rules"); await shot("23-proposal-waiting", true);
 await open("?demo&tour"); await page.waitForTimeout(600); await shot("24-intro");
 await open("?demo&signedout"); await shot("25-sign-in");
+/* Two days after Christmas: a present waiting to be revealed, then what the person it's for sees. */
+await page.clock.setSystemTime(new Date("2026-12-27T10:00:00"));
+await open("?demo=Chioma", "#/item/d25"); await shot("30-reveal-a-present", true);
+await nav("#/p/Emeka"); await shot("33-bought-not-given-yet");
+await tap('.waiting [data-act="given"]'); await page.waitForTimeout(350); await shot("34-confirm-the-reveal");
+await open("?demo"); await page.evaluate(() => window.RB.db.doc("items/d25").update({ given: true, givenAt: new Date().toISOString(), givenBy: "Chioma" })); await page.waitForTimeout(400);
+await page.locator(".tasks").scrollIntoViewIfNeeded(); await shot("31-congratulations-on-your-present");
+await tap('.task a[href="#/item/d25"]'); await page.waitForTimeout(450); await shot("32-a-present-you-received", true);
+
 
 await browser.close(); server.close();
 if (errors.length) { console.error("\nPage errors:\n" + [...new Set(errors)].join("\n")); process.exit(1); }
