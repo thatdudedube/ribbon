@@ -462,7 +462,8 @@ document.addEventListener("submit", async ev => {
     const link = (d.link || "").trim(); if (link && !safeUrl(link)) { err.textContent = "That link doesn't look right. It should start with https://"; return; }
     const price = d.price === "" || d.price == null ? null : Math.round(Number(d.price) * 100) / 100;
     const body = { for: d.for, title, link, price, note: (d.note || "").trim(), mostWanted: d.mostWanted === "on", image: safeUrl(d.image || "") || "", updatedAt: stamp() };
-    if (f.dataset.id) { if (await write(() => items().doc(f.dataset.id).update(body), err)) { leave(f.dataset.back); toast("Saved"); } return; }
+    if (f.dataset.id) { const old = byId(f.dataset.id); if (L.paidBack(old)) body.price = old.price; /* locked once paid back */
+      if (await write(() => items().doc(f.dataset.id).update(body), err)) { leave(f.dataset.back); toast("Saved"); } return; }
     if (!f.dataset.dupOk) {
       const pool = (d.for === S.me && L.isSibling(d.for)) ? L.shownItems(d.for) : L.listItems().filter(x => x.for === d.for); const dup = pool.find(x => L.similar(x.title, title));
       if (dup) { f.dataset.dupOk = "1"; err.textContent = `This looks like “${dup.title}”, which is already on ${d.for === S.me ? "your" : poss(d.for)} list. Tap Add again to add it anyway.`; return; }
@@ -518,6 +519,7 @@ document.addEventListener("submit", async ev => {
   if (f.id === "boughtForm") {
     const err = $("#mErr"), price = Math.round(Number(d.price) * 100) / 100, it = byId(f.dataset.id); if (!it) return; if (!(price > 0)) { err.textContent = "Enter what was paid."; return; }
     const was = it.status === "bought";
+    if (L.paidBack(it) && (Math.abs(price - Number(it.price)) > 0.004 || d.paidBy !== it.paidBy)) { err.textContent = "The price and who paid are locked because someone has paid back their share. Undo their payment first to change them."; return; }
     const body = Object.assign({ status: "bought", price, paidBy: d.paidBy, claimedBy: d.paidBy, updatedAt: stamp() }, L.parseOcc(d.occasion, was ? Number(it.year) : S.year));
     if (await write(() => items().doc(it.id).update(body), err)) {
       if (d.monzo === "on") {

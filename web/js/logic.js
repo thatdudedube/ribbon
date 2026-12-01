@@ -68,19 +68,32 @@ export function overState(spent, total) { if (!total || spent <= total) return "
 export function spendFor(r) { let bought = 0, planned = 0; listItems().filter(i => shareOf(i, r)).forEach(i => { const p = (Number(i.price) || 0) * shareOf(i, r); if (i.status === "bought") bought += p; else if (i.status === "claimed") planned += p; }); return { bought, planned }; }
 
 /* ---------- who owes whom ---------- */
+/* Each person's share of a gift. A share someone has already paid back is locked at what they paid, so a later
+   change to the split doesn't touch it; the buyer's own share takes up the difference. Unpaid shares follow the current split. */
 export function sharesOf(i) {
   const sp = cfgFor(Number(i.year)).splits[i.for] || {}; const tot = Object.values(sp).reduce((a, b) => a + (Number(b) || 0), 0) || 100;
-  return PEOPLE.filter(p => Number(sp[p]) > 0).map(p => ({ p, pct: Number(sp[p]) / tot * 100, amt: (Number(i.price) || 0) * Number(sp[p]) / tot }));
+  const price = Number(i.price) || 0, out = PEOPLE.filter(p => Number(sp[p]) > 0).map(p => ({ p, pct: Number(sp[p]) / tot * 100, amt: price * Number(sp[p]) / tot }));
+  if (i.status !== "bought" || !i.paidBy) return out;
+  PEOPLE.forEach(p => { if (p === i.paidBy) return; const pm = sharePayment(i, p); if (!pm) return;
+    const amt = Number(pm.amount) || 0, s = out.find(x => x.p === p); if (s) Object.assign(s, { amt, locked: true }); else out.push({ p, pct: 0, amt, locked: true }); });
+  const others = out.filter(s => s.p !== i.paidBy).reduce((a, s) => a + s.amt, 0), mine = out.find(s => s.p === i.paidBy);
+  if (mine) mine.amt = Math.max(0, price - others);
+  out.forEach(s => { s.pct = price ? s.amt / price * 100 : s.pct; });
+  return out;
 }
+/* Someone has paid back their share, so the price and who paid are fixed. */
+export function paidBack(i) { return !!(i && i.id && i.status === "bought" && S.payments.some(x => x.itemId === i.id && x.from !== i.paidBy)); }
 export function ledger() {
   const owe = {}; PEOPLE.forEach(a => { owe[a] = {}; PEOPLE.forEach(b => owe[a][b] = 0); });
   const paid = {}, share = {}; PEOPLE.forEach(p => { paid[p] = 0; share[p] = 0; });
   const bought = yearItems().filter(i => i.status === "bought" && PEOPLE.includes(i.paidBy) && Number(i.price) > 0);
+  /* A share ticked as paid is settled in full, whatever the price was when it was ticked. */
+  const settled = new Set();
   bought.forEach(i => {
     paid[i.paidBy] += Number(i.price);
-    sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; if (p !== i.paidBy) owe[p][i.paidBy] += amt; });
+    sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; if (p === i.paidBy) return; const pm = sharePayment(i, p); if (pm) settled.add(pm.id); else owe[p][i.paidBy] += amt; });
   });
-  S.payments.filter(p => Number(p.year) === S.year).forEach(p => { if (owe[p.from] && owe[p.from][p.to] !== undefined) owe[p.from][p.to] -= Number(p.amount) || 0; });
+  S.payments.filter(p => Number(p.year) === S.year && !settled.has(p.id)).forEach(p => { if (owe[p.from] && owe[p.from][p.to] !== undefined) owe[p.from][p.to] -= Number(p.amount) || 0; });
   const net = {}; PEOPLE.forEach(x => { net[x] = 0; PEOPLE.forEach(y => { net[x] += owe[y][x] - owe[x][y]; }); });
   /* Fewest payments that clear everything: biggest debtor pays biggest creditor. */
   const cred = PEOPLE.filter(x => net[x] > 0.005).map(x => ({ x, v: net[x] })).sort((a, b) => b.v - a.v);
@@ -232,28 +245,30 @@ export function occDefault(i) {
 }
 export function parseOcc(v, fallbackYear) { const [o, y] = String(v || "").split(":"); return { occasion: o === "birthday" ? "birthday" : "christmas", year: Number(y) || fallbackYear || S.year }; }
 /* A payment recorded against one person's share of one gift. */
-export function sharePayment(i, p) { return S.payments.find(x => x.itemId === i.id && x.from === p); }
+export function sharePayment(i, p) { return i.id ? S.payments.find(x => x.itemId === i.id && x.from === p) : undefined; }
 
 /* What each pair of you owes the other, gift by gift. No routing through a third person,
    so every amount traces back to a purchase (handy for a shared Monzo split). */
 export function pairs() {
   const bought = ledger().bought, pays = S.payments.filter(p => Number(p.year) === S.year), out = [];
   for (let x = 0; x < PEOPLE.length; x++) for (let y = x + 1; y < PEOPLE.length; y++) {
-    const a = PEOPLE[x], b = PEOPLE[y], lines = []; let bal = 0; /* bal > 0 means a owes b */
+    const a = PEOPLE[x], b = PEOPLE[y], lines = [], settled = new Set(); let bal = 0; /* bal > 0 means a owes b */
     bought.forEach(i => {
       [[a, b, 1], [b, a, -1]].forEach(([debtor, payer, sign]) => {
         if (i.paidBy !== payer) return; const sh = sharesOf(i).find(s => s.p === debtor); if (!sh || sh.amt < 0.005) return;
-        const pm = S.payments.find(p => p.itemId === i.id && p.from === debtor);
-        lines.push({ kind: "item", i, from: debtor, to: payer, amt: sh.amt, paid: !!pm, pid: pm && pm.id });
-        bal += sign * sh.amt;
+        const pm = sharePayment(i, debtor);
+        const amt = Math.round(sh.amt * 100) / 100; /* whole pennies, same as the payments recorded */
+        lines.push({ kind: "item", i, from: debtor, to: payer, amt, paid: !!pm, pid: pm && pm.id });
+        if (pm) settled.add(pm.id); else bal += sign * amt; /* a ticked share is settled in full, even if the price changed after */
       });
     });
     pays.forEach(p => {
-      if (!((p.from === a && p.to === b) || (p.from === b && p.to === a))) return;
+      if (settled.has(p.id) || !((p.from === a && p.to === b) || (p.from === b && p.to === a))) return;
       bal += (p.from === a ? -1 : 1) * (Number(p.amount) || 0);
       if (!p.itemId) lines.push({ kind: "pay", p, from: p.from, to: p.to, amt: Number(p.amount) || 0 });
     });
     if (!lines.length) continue;
+    bal = Math.round(bal * 100) / 100;
     out.push({ a, b, from: bal >= 0 ? a : b, to: bal >= 0 ? b : a, amt: Math.abs(bal), lines });
   }
   return out;
