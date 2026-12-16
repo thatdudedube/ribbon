@@ -157,3 +157,36 @@ test("duplicates are spotted by their significant words", () => {
   assert.ok(L.similar("Brass desk lamp", "Desk lamp, brass finish"));
   assert.ok(!L.similar("Wool jumper", "Silk scarf"));
 });
+
+test("a share saved twice by mistake still counts once", () => {
+  setup("Dube", [item({ id: "tree", for: "Emeka", status: "bought", price: 36, paidBy: "Dube" })]);
+  const amt = Math.round(L.sharesOf(S.items[0]).find(s => s.p === "Chioma").amt * 100) / 100;
+  S.payments = [1, 2, 3].map(n => ({ id: "p" + n, year: 2026, from: "Chioma", to: "Dube", amount: amt, itemId: "tree", createdAt: "2026-12-16T14:1" + n }));
+  assert.ok(L.pairOf("Dube", "Chioma").amt < 0.005, "duplicates don't make anyone owe anything");
+  assert.strictEqual(L.sharePayments(S.items[0], "Chioma").length, 3);
+});
+
+test("new comments: a dot for the others, never for the person the gift is for", () => {
+  const gift = item({ id: "g", for: "Emeka", addedBy: "Dube", title: "Charger", status: "idea" });
+  const wish = item({ id: "w", for: "Emeka", title: "Hoodie" });
+  setup("Dube", [gift, wish], { seen: { since: "2026-12-01", items: {} },
+    comments: [{ id: "c1", itemId: "g", for: "Emeka", by: "Chioma", text: "Good shout", at: "2026-12-16T10:00" }, { id: "c2", itemId: "g", for: "Emeka", by: "Dube", text: "Mine", at: "2026-12-16T11:00" }, { id: "c0", itemId: "w", by: "Chioma", text: "old", at: "2026-11-01" }] });
+  assert.strictEqual(L.unreadComments(gift), 1, "Chioma's comment is new to Dube; his own isn't");
+  assert.strictEqual(L.unreadComments(wish), 0, "comments from before Dube started using this aren't new");
+  assert.deepStrictEqual(L.notifications().map(n => n.kind + ":" + n.unread), ["comment:true", "comment:false"]);
+  S.seen.items.g = "2026-12-16T12:00";
+  assert.strictEqual(L.unreadComments(gift), 0, "opening the gift clears it");
+  S.me = "Emeka"; S.seen = { since: "2026-01-01", items: {} };
+  assert.strictEqual(L.unreadComments(gift), 0, "Emeka can't see the surprise or its chat");
+  assert.strictEqual(L.unreadComments(wish), 0, "nor the chat about his own wish");
+  assert.strictEqual(L.notifications().length, 0, "nothing about his gifts leaks into his notifications");
+  gift.status = "bought"; gift.paidBy = "Dube"; gift.price = 30; gift.given = true; gift.givenAt = "2026-12-25T09:00";
+  assert.deepStrictEqual(L.notifications().map(n => n.kind), ["given"], "once given, he's told, but still can't read the chat");
+});
+
+test("notifications show payments someone else recorded for you, and thank-yous", () => {
+  setup("Dube", [item({ id: "t", for: "Mum", status: "bought", paidBy: "Dube", price: 50, thanks: { by: "Chioma", text: "She loved it", at: "2026-12-26" } })], { seen: { since: "2026-12-01", notesAt: "2026-12-20", items: {} },
+    payments: [{ id: "a", year: 2026, from: "Chioma", to: "Dube", amount: 15, by: "Chioma", createdAt: "2026-12-21" }, { id: "b", year: 2026, from: "Dube", to: "Emeka", amount: 5, by: "Dube", createdAt: "2026-12-22" }, { id: "c", year: 2026, from: "Emeka", to: "Chioma", amount: 9, by: "Emeka", createdAt: "2026-12-23" }, { id: "d", year: 2026, from: "Emeka", to: "Dube", amount: 9, by: "Emeka", createdAt: "2026-12-19" }] });
+  assert.deepStrictEqual(L.notifications().map(n => `${n.kind}:${n.unread}`), ["thanks:true", "payment:true", "payment:false"], "own payments and others' between themselves are left out; older than the last look isn't new");
+  assert.strictEqual(L.unreadCount(), 2);
+});
