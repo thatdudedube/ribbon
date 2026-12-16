@@ -13,7 +13,7 @@ export const MONTHS = ["January", "February", "March", "April", "May", "June", "
 export function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } }
 
 export const S = {
-  db: null, config: null, items: [], payments: [], profiles: {}, proposals: [], prefs: {}, feedback: [], picks: [], comments: [], tokens: [],
+  db: null, config: null, items: [], payments: [], profiles: {}, proposals: [], prefs: {}, feedback: [], picks: [], comments: [], tokens: [], seen: null,
   loaded: { config: false, items: false, payments: false, profiles: false, proposals: false, prefs: false },
   err: "", stale: false, readonly: false,
   me: null, uid: null, email: "", authReady: false, importDone: null,

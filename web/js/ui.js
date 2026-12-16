@@ -1,6 +1,6 @@
 /* Shared interface pieces: icons, avatars, gift cards, sheets, toasts and the celebratory effects. */
 import { S, esc, label, quid, safeUrl, host, store } from "./state.js";
-import { isGiven, topPickId, inXmasSeason } from "./logic.js";
+import { isGiven, topPickId, inXmasSeason, unreadComments } from "./logic.js";
 
 const svg = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 export const ICON = {
@@ -50,7 +50,7 @@ export function giftCard(i, hide) {
   const img = safeUrl(i.image), h = host(i.link);
   const chips = hide ? "" : statusChip(i) || (topPickId(i.for) === i.id ? `<span class="chip top">Top pick</span>` : "");
   return `<a class="gift ${hide ? "" : "is-" + esc(i.status)}" href="#/item/${esc(i.id)}">
-    <span class="ph" style="--c:var(--p-${esc(i.for)})"><span class="phicon">${ICON.gift}</span>${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}${i.mostWanted ? `<span class="badge" title="Most wanted">${ICON.star}<span class="sr">Most wanted</span></span>` : ""}${chips ? `<span class="over">${chips}</span>` : ""}</span>
+    <span class="ph" style="--c:var(--p-${esc(i.for)})"><span class="phicon">${ICON.gift}</span>${img ? `<img src="${esc(img)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ""}${i.mostWanted ? `<span class="badge" title="Most wanted">${ICON.star}<span class="sr">Most wanted</span></span>` : ""}${chips ? `<span class="over">${chips}</span>` : ""}${unreadComments(i) ? `<span class="cbadge" title="New comment">${ICON.chat}<b>${unreadComments(i)}</b><span class="sr"> new comment${unreadComments(i) > 1 ? "s" : ""}</span></span>` : ""}</span>
     <span class="gt">${esc(i.title)}</span>
     <span class="gm">${i.price ? `<b>${quid(i.price)}</b>` : ""}${i.for === "Parents" ? `<span>Joint gift</span>` : h ? `<span>${esc(h)}</span>` : ""}</span>
   </a>`;

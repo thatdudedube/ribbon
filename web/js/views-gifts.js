@@ -195,7 +195,7 @@ export function viewItem(id) {
       ${shares.map(s => { const nm = esc(s.p === S.me ? "You" : s.p);
         if (s.p === i.paidBy || !i.paidBy) return `<div><dt>${nm}</dt><dd>${gbp(s.amt)}${s.p === i.paidBy ? " · paid it" : ""}</dd></div>`;
         const pm = L.sharePayment(i, s.p);
-        return `<div><dt>${nm}</dt><dd>${gbp(s.amt)} · ${pm ? `paid back ✓ ${S.readonly ? "" : `<button type="button" class="linkbtn" data-act="shareunpaid" data-id="${esc(i.id)}" data-pid="${esc(pm.id)}">Undo</button>`}` : S.readonly ? "owes " + esc(i.paidBy) : `<button type="button" class="linkbtn" data-act="sharepaid" data-id="${esc(i.id)}" data-p="${esc(s.p)}">${s.p === S.me ? "I've paid " + esc(i.paidBy) : "Mark as paid"}</button>`}</dd></div>`; }).join("")}</dl>`;
+        return `<div><dt>${nm}</dt><dd>${gbp(s.amt)} · ${pm ? `paid back ✓ ${S.readonly ? "" : `<button type="button" class="linkbtn" data-act="shareunpaid" data-id="${esc(i.id)}" data-p="${esc(s.p)}">Undo</button>`}` : S.readonly ? "owes " + esc(i.paidBy) : `<button type="button" class="linkbtn" data-act="sharepaid" data-id="${esc(i.id)}" data-p="${esc(s.p)}">${s.p === S.me ? "I've paid " + esc(i.paidBy) : "Mark as paid"}</button>`}</dd></div>`; }).join("")}</dl>`;
     if (L.isGiven(i) && i.rating && i.rating.stars) h += `<p class="rated">${stars(i.rating.stars)}${i.rating.comment ? ` “${esc(i.rating.comment)}”` : ""}</p>`;
     if (i.thanks && (i.thanks.text || i.thanks.photo)) h += `<div class="thanks">${i.thanks.photo ? `<img src="${esc(i.thanks.photo)}" alt="Photo of ${esc(i.title)}" loading="lazy">` : ""}${i.thanks.text ? `<p>“${esc(i.thanks.text)}” <span class="muted">${esc(label(i.thanks.by || i.for))}</span></p>` : ""}</div>`;
     if (!S.readonly) h += `<p class="minor"><button type="button" class="linkbtn" data-act="bought" data-id="${esc(i.id)}">Change price, who paid or occasion</button>${L.isGiven(i) ? "" : `<button type="button" class="linkbtn danger" data-act="unbuy" data-id="${esc(i.id)}">Undo purchase</button>`}</p>`;
@@ -203,7 +203,7 @@ export function viewItem(id) {
   h += `</section>`;
   const pk = L.pickScores(i.for).find(s => s.id === i.id);
   if (pk && i.status !== "bought") h += `<section class="panel slim"><p>${L.topPickId(i.for) === i.id ? `<span class="chip top">Top pick</span> ` : ""}${pk.votes.map(v => `${esc(v.voter === S.me ? "You" : v.voter)} ranked it #${v.rank}`).join(" · ")}</p></section>`;
-  h += `<section class="panel"><h2 class="kicker">${ICON.chat}Talk it over${sib ? ` <span class="muted">· ${esc(i.for)} can't see this</span>` : ""}</h2><div id="cmts" class="cmts">${commentsHtml(i)}</div>
+  if (!(mineList && sib)) h += `<section class="panel"><h2 class="kicker">${ICON.chat}Talk it over${sib ? ` <span class="muted">· ${esc(i.for)} can't see this</span>` : ""}</h2><div id="cmts" class="cmts">${commentsHtml(i)}</div>
     ${S.readonly ? "" : `<form id="cmtForm" data-id="${esc(i.id)}" class="cmtform"><input id="cmt-t" name="text" aria-label="Write a message" maxlength="300" autocomplete="off" placeholder="Write a message"><button class="btn small" type="submit">Send</button></form>`}</section>`;
   /* One clear next step, pinned to the bottom of the screen. */
   let cta = "";
@@ -269,7 +269,7 @@ export function boughtSheet(i) {
   <div class="field"><label for="m-occ">What's it for?</label><select id="m-occ" name="occasion">${occ.map(x => `<option value="${x.v}" ${x.v === cur ? "selected" : ""}>${esc(x.l)}</option>`).join("")}</select></div>
   ${L.paidBack(i) ? `<p class="hint">Price and who paid are locked because someone has paid back their share. Undo their payment to change them.</p>` : ""}
   ${(() => { const owed = L.sharesOf(i).filter(s => s.p !== (i.paidBy || def)); const allPaid = i.status === "bought" && owed.length && owed.every(s => L.sharePayment(i, s.p)); const on = i.status === "bought" ? allPaid : false; /* unticked by default for new purchases */
-    return `<label class="check monzo"><input type="checkbox" name="monzo" ${on ? "checked" : ""}><span><b>Added to the Monzo split</b><small>Tick once it's in the split. It marks everyone's share as paid, so it won't show as owed.</small></span></label>`; })()}
+    return `${on ? `<input type="hidden" name="monzoWas" value="on">` : ""}<label class="check monzo"><input type="checkbox" name="monzo" ${on ? "checked" : ""}><span><b>Added to the Monzo split</b><small>Tick once it's in the split. It marks everyone's share as paid, so it won't show as owed. Untick to mark them as not paid.</small></span></label>`; })()}
   <p class="hint">The cost is split between you straight away and counts towards ${esc(label(i.for))}'s budget.</p><p id="mErr" class="err" role="alert"></p>
   <div class="actions"><button class="btn big" type="submit">${i.status === "bought" ? "Save" : "Save as bought"}</button><button class="btn big soft" type="button" data-act="close">Cancel</button></div></form>`, i.for);
 }

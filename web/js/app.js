@@ -32,6 +32,7 @@ function resolve({ seg, q }) {
   if (a === "money" && b === "with" && c) return { name: "pair", html: () => M.viewPair(c) };
   if (a === "money" && b === "between" && c && seg[3]) return { name: "pair", html: () => M.viewPair(seg[3], c) };
   if (a === "money") return { name: "money", tab: "money", nav: true, html: M.viewMoney };
+  if (a === "you" && b === "notifications") return { name: "notes", html: Y.viewNotifications };
   if (a === "you" && b === "password") return { name: "password", form: true, html: Y.viewPassword };
   if (a === "you" && b === "connect") return { name: "connect", html: () => Y.viewConnect(RB().endpoints || { mcp: "", api: "" }) };
   if (a === "you") return { name: "you", tab: "you", nav: true, html: () => Y.viewYou(pushState()) };
@@ -83,6 +84,7 @@ function render(opts = {}) {
   const rt = parse(), r = resolve(rt), changed = rt.hash !== lastHash;
   nav.hidden = !r.nav; nav.querySelectorAll("a").forEach(a => a.setAttribute("aria-current", a.dataset.tab === r.tab ? "page" : "false"));
   $("#navdot").hidden = !L.needsMyOk(L.openProposal());
+  youDot(r.name === "notes" ? 0 : L.unreadCount());
   if (!changed && r.form && !opts.force) return;
   S.pushPrompt = pushPrompt();
   const keep = changed ? null : snapshotInputs(view);
@@ -90,6 +92,9 @@ function render(opts = {}) {
   view.className = "view v-" + r.name + (changed && !replacing ? " enter" : "");
   document.body.dataset.page = r.name;
   if (keep) restoreInputs(view, keep);
+  if (r.name === "item") markSeen({ items: { [r.id]: stamp() } }, L.unreadComments(byId(r.id) || {}) > 0);
+  if (r.name === "notes" && changed) S.notesBase = S.seen ? JSON.parse(JSON.stringify(S.seen)) : null;
+  if (r.name === "notes") markSeen({ notesAt: stamp() }, L.unreadCount() > 0);
   if (r.name === "person") fillPhotos(S.items.filter(i => i.for === decodeURIComponent(location.hash.split("/")[2] || ""))); /* also once the list finishes loading */
   if (changed) {
     const h = rt.hash;
@@ -104,6 +109,24 @@ function render(opts = {}) {
 }
 /* Things to do once when a page opens. */
 const triedPhoto = new Set();
+/* Read markers: saved to meta/seen-<name>, and applied here straight away so the dot goes without waiting. */
+let seenWrite = 0;
+function markSeen(patch, needed) {
+  if (!needed || !S.seen || !S.me || S.readonly) return;
+  S.seen = Object.assign({}, S.seen, patch, { items: Object.assign({}, S.seen.items || {}, patch.items || {}) });
+  clearTimeout(seenWrite); seenWrite = setTimeout(() => { S.db.doc("meta/seen-" + S.me).update(patch).catch(() => {}); }, 600);
+}
+/* Keep whichever is later of the saved marker and one just set on this phone. */
+function mergeSeen(a, b) {
+  a = a || {}; b = b || {}; const max = (x, y) => [x, y].filter(Boolean).map(String).sort().pop() || "";
+  const items = Object.assign({}, a.items || {}); Object.entries(b.items || {}).forEach(([k, v]) => { items[k] = max(items[k], v); });
+  return { since: a.since || b.since || "", notesAt: max(a.notesAt, b.notesAt), items };
+}
+function youDot(n) {
+  const a = document.querySelector('#nav a[data-tab="you"]'); if (!a) return;
+  let d = a.querySelector(".dot"); if (!d) { d = document.createElement("span"); d.className = "dot"; a.appendChild(d); }
+  d.hidden = !n; a.setAttribute("aria-label", n ? `You, ${n} new` : "You");
+}
 function entered(r, rt) {
   if (r.name === "rulesform") M.updateSums();
   if (r.name === "search") { const el = $("#srch"); if (el) el.focus(); }
@@ -338,9 +361,12 @@ document.addEventListener("click", async ev => {
   if (a === "unclaim" && it) { await write(() => items().doc(id).update({ status: "idea", claimedBy: "", paidBy: "", updatedAt: stamp() })); return; }
   if (a === "bought" && it) { G.boughtSheet(it); return; }
   if (a === "given" && it) { if (await write(() => items().doc(id).update({ given: true, givenAt: stamp(), updatedAt: stamp() }))) { if (L.isSibling(it.for)) toast(it.for + " can now see and rate it."); else { toast("Marked as given. How did " + label(it.for) + " find it?"); setTimeout(() => { const i2 = byId(id); if (i2 && L.canRate(i2)) G.rateSheet(i2); }, 500); } } return; }
-  if (a === "sharepaid" && it) { const sh = L.sharesOf(it).find(s => s.p === t.dataset.p); if (!sh || !it.paidBy) return; t.disabled = true;
+  if (a === "sharepaid" && it) { const sh = L.sharesOf(it).find(s => s.p === t.dataset.p); if (!sh || !it.paidBy || t.disabled || L.sharePayment(it, sh.p)) return; t.disabled = true;
     if (await write(() => S.db.collection("payments").add({ year: Number(it.year), from: sh.p, to: it.paidBy, amount: Math.round(sh.amt * 100) / 100, itemId: it.id, note: "Share of " + it.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() }))) toast((sh.p === S.me ? "Your" : sh.p + "'s") + " share is marked as paid"); else t.disabled = false; return; }
-  if (a === "shareunpaid" && it) { if (await write(() => S.db.collection("payments").doc(t.dataset.pid).delete())) toast("Payment removed"); return; }
+  if (a === "shareunpaid" && it) { /* removes every copy, so a double-tapped save can't keep it marked as paid */
+    const pms = L.sharePayments(it, t.dataset.p); if (!pms.length || t.disabled) return; t.disabled = true;
+    let ok = true; for (const x of pms) ok = (await write(() => S.db.collection("payments").doc(x.id).delete())) && ok;
+    if (ok) toast("Marked as not paid"); else t.disabled = false; return; }
   if (a === "unbuy" && it) {
     if (!confirmTap(t, "Tap again to undo")) return;
     const before = { status: it.status, claimedBy: it.claimedBy || "", paidBy: it.paidBy || "", stage: it.stage || "", given: !!it.given, occasion: it.occasion || "", year: it.year };
@@ -389,10 +415,10 @@ document.addEventListener("click", async ev => {
   if (a === "tidykeepall") { const ids = L.oldIdeas().map(i => i.id); for (const x of ids) { await write(() => items().doc(x).update({ reviewedYear: S.year })); const i2 = byId(x); if (i2) i2.reviewedYear = S.year; } closeSheet(); toast("Kept all " + ids.length); render(); return; }
 
   /* money */
-  if (a === "pairall") { const pr = L.pairOf(t.dataset.me || S.me, t.dataset.o); if (!pr) return; if (!confirmTap(t, "Tap again to mark all as paid")) return;
-    const open = pr.lines.filter(l => l.kind === "item" && !l.paid);
-    let ok = true; for (const l of open) { ok = await write(() => S.db.collection("payments").add({ year: Number(l.i.year), from: l.from, to: l.to, amount: Math.round(l.amt * 100) / 100, itemId: l.i.id, note: "Share of " + l.i.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() })) && ok; }
-    if (ok) toast("All marked as paid"); return; }
+  if (a === "pairall") { const pr = L.pairOf(t.dataset.me || S.me, t.dataset.o); if (!pr || t.disabled) return; if (!confirmTap(t, "Tap again to mark all as paid")) return;
+    const open = pr.lines.filter(l => l.kind === "item" && !l.paid); t.disabled = true;
+    let ok = true; for (const l of open) { if (L.sharePayment(l.i, l.from)) continue; ok = await write(() => S.db.collection("payments").add({ year: Number(l.i.year), from: l.from, to: l.to, amount: Math.round(l.amt * 100) / 100, itemId: l.i.id, note: "Share of " + l.i.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() })) && ok; }
+    t.disabled = false; if (ok) toast("All marked as paid"); return; }
   if (a === "pay") { M.paySheet(t.dataset.from, t.dataset.to, t.dataset.amt); return; }
   if (a === "delpay") { if (!t.dataset.step) { t.dataset.step = "2"; t.classList.add("armed"); t.setAttribute("aria-label", "Tap again to remove this payment"); toast("Tap the cross again to remove it"); return; } await write(() => S.db.collection("payments").doc(id).delete()); return; }
   if (a === "withdraw") { if (!confirmTap(t, "Tap again to withdraw")) return; await write(() => S.db.collection("proposals").doc(id).update({ status: "withdrawn", updatedAt: stamp() }), $("#propErr")); return; }
@@ -526,6 +552,9 @@ document.addEventListener("submit", async ev => {
     const ok = await write(() => items().doc(it.id).update(body), err);
     if (!ok) { delete f.dataset.busy; if (btn) btn.disabled = false; }
     if (ok) {
+      if (d.monzo !== "on" && d.monzoWas === "on") { /* unticked: nobody has paid back after all */
+        for (const s of L.sharesOf(it)) for (const x of L.sharePayments(it, s.p)) await write(() => S.db.collection("payments").doc(x.id).delete());
+      }
       if (d.monzo === "on") {
         const after = Object.assign({}, it, body);
         for (const s of L.sharesOf(after)) {
@@ -544,7 +573,7 @@ document.addEventListener("submit", async ev => {
   if (f.id === "payForm") {
     const err = $("#pErr"), amount = Math.round(Number(d.amount) * 100) / 100;
     if (d.from === d.to) { err.textContent = "Pick two different people."; return; } if (!(amount > 0)) { err.textContent = "Enter an amount."; return; }
-    if (await write(() => S.db.collection("payments").add({ year: S.year, from: d.from, to: d.to, amount, date: d.date || "", note: (d.note || "").trim(), createdAt: stamp() }), err)) { closeSheet(); setTimeout(() => { if (!L.ledger().transfers.length) { confetti(160); toast("Everyone's square. Nice."); } else toast("Payment saved"); }, 400); }
+    if (await write(() => S.db.collection("payments").add({ year: S.year, from: d.from, to: d.to, amount, date: d.date || "", note: (d.note || "").trim(), by: S.me || "", createdAt: stamp() }), err)) { closeSheet(); setTimeout(() => { if (!L.ledger().transfers.length) { confetti(160); toast("Everyone's square. Nice."); } else toast("Payment saved"); }, 400); }
     return;
   }
   if (f.id === "cfgForm") {
@@ -664,6 +693,12 @@ render();
     soft(db.collection("feedback"), s => { S.feedback = asList(s); render(); });
     soft(db.collection("accessTokens").where("uid", "==", S.uid), s => { S.tokens = asList(s); render(); });
     soft(db.doc("meta/import"), s => { S.importDone = !!s.exists; });
+    /* My read marker. A first visit starts it at now, so old comments don't all show as new. */
+    soft(db.doc("meta/seen-" + S.me), s => {
+      if (s.exists) S.seen = mergeSeen(s.data(), S.seen);
+      else { const now = stamp(); S.seen = { since: now, items: {} }; if (!S.readonly) db.doc("meta/seen-" + S.me).set({ since: now, items: {} }).catch(() => {}); }
+      render();
+    });
     KEYS.forEach(k => { try { subs.push(REF[k]().onSnapshot(s => { try { H[k](s); } catch (err) { /* keep the last good data */ } done(); }, e => { S.err = "Lost connection to the shared lists (" + ((e && e.code) || "unknown") + "). Close and reopen the app to try again."; render(); })); } catch (err) { /* keep going */ } });
   }
   RB().onAuth(async user => {

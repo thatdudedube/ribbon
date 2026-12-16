@@ -67,39 +67,63 @@ export function budgetInfo(r) { return budgetFor(r, S.year, 0); }
 export function overState(spent, total) { if (!total || spent <= total) return ""; return spent <= total * 1.10 ? "slight" : "over"; }
 export function spendFor(r) { let bought = 0, planned = 0; listItems().filter(i => shareOf(i, r)).forEach(i => { const p = (Number(i.price) || 0) * shareOf(i, r); if (i.status === "bought") bought += p; else if (i.status === "claimed") planned += p; }); return { bought, planned }; }
 
-/* ---------- who owes whom ---------- */
-/* Each person's share of a gift. A share someone has already paid back is locked at what they paid, so a later
-   change to the split doesn't touch it; the buyer's own share takes up the difference. Unpaid shares follow the current split. */
+/* ---------- who owes whom ----------
+   The rules, all in this section:
+   1. Each bought gift with a price and a sibling who paid is split by that year's agreed shares, to the penny.
+   2. A share is settled by a payment linked to that gift, from that person to whoever paid. It's then locked at
+      what was paid, so a later change to the split doesn't touch it; the buyer's own share takes up the difference.
+      Extra copies of the same payment (a double-tapped save) are ignored.
+   3. Every other payment, a one-off "X paid Y" or a linked one whose gift has since changed, counts as money
+      from one to the other in its own year, and is always listed so nothing counts without being seen.
+   4. What two people owe each other is their unsettled shares plus those payments, for that year. */
+const pen = v => Math.round((Number(v) || 0) * 100) / 100;
+export const moneyItem = i => i.status === "bought" && PEOPLE.includes(i.paidBy) && Number(i.price) > 0;
+/* Every payment settling one person's share of a gift, newest first. Normally one. */
+export function sharePayments(i, p) {
+  if (!i || !i.id || !i.paidBy || p === i.paidBy) return [];
+  return S.payments.filter(x => x.itemId === i.id && x.from === p && x.to === i.paidBy).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+export function sharePayment(i, p) { return sharePayments(i, p)[0]; }
 export function sharesOf(i) {
   const sp = cfgFor(Number(i.year)).splits[i.for] || {}; const tot = Object.values(sp).reduce((a, b) => a + (Number(b) || 0), 0) || 100;
-  const price = Number(i.price) || 0, out = PEOPLE.filter(p => Number(sp[p]) > 0).map(p => ({ p, pct: Number(sp[p]) / tot * 100, amt: price * Number(sp[p]) / tot }));
-  if (i.status !== "bought" || !i.paidBy) return out;
-  PEOPLE.forEach(p => { if (p === i.paidBy) return; const pm = sharePayment(i, p); if (!pm) return;
-    const amt = Number(pm.amount) || 0, s = out.find(x => x.p === p); if (s) Object.assign(s, { amt, locked: true }); else out.push({ p, pct: 0, amt, locked: true }); });
-  const others = out.filter(s => s.p !== i.paidBy).reduce((a, s) => a + s.amt, 0), mine = out.find(s => s.p === i.paidBy);
-  if (mine) mine.amt = Math.max(0, price - others);
-  out.forEach(s => { s.pct = price ? s.amt / price * 100 : s.pct; });
+  const price = pen(i.price), out = PEOPLE.filter(p => Number(sp[p]) > 0).map(p => ({ p, pct: Number(sp[p]) / tot * 100, amt: pen(price * Number(sp[p]) / tot) }));
+  if (!(i.status === "bought" && PEOPLE.includes(i.paidBy))) return out;
+  PEOPLE.forEach(p => { const pm = sharePayment(i, p); if (!pm) return;
+    const s = out.find(x => x.p === p); if (s) Object.assign(s, { amt: pen(pm.amount), locked: true }); else out.push({ p, pct: 0, amt: pen(pm.amount), locked: true }); });
+  const mine = out.find(s => s.p === i.paidBy), others = out.filter(s => s.p !== i.paidBy).reduce((a, s) => a + s.amt, 0);
+  if (mine) mine.amt = pen(Math.max(0, price - others));
+  if (price) out.forEach(s => { s.pct = s.amt / price * 100; });
   return out;
 }
 /* Someone has paid back their share, so the price and who paid are fixed. */
-export function paidBack(i) { return !!(i && i.id && i.status === "bought" && S.payments.some(x => x.itemId === i.id && x.from !== i.paidBy)); }
-export function ledger() {
-  const owe = {}; PEOPLE.forEach(a => { owe[a] = {}; PEOPLE.forEach(b => owe[a][b] = 0); });
-  const paid = {}, share = {}; PEOPLE.forEach(p => { paid[p] = 0; share[p] = 0; });
-  const bought = yearItems().filter(i => i.status === "bought" && PEOPLE.includes(i.paidBy) && Number(i.price) > 0);
-  /* A share ticked as paid is settled in full, whatever the price was when it was ticked. */
-  const settled = new Set();
-  bought.forEach(i => {
-    paid[i.paidBy] += Number(i.price);
-    sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; if (p === i.paidBy) return; const pms = sharePayments(i, p); if (pms.length) pms.forEach(x => settled.add(x.id)); else owe[p][i.paidBy] += amt; });
+export function paidBack(i) { return !!(i && i.id && moneyItem(i) && S.payments.some(x => x.itemId === i.id && x.to === i.paidBy && x.from !== i.paidBy)); }
+/* Every line of money for a year: { kind: "item", i, from (owes), to, amt, paid, pid } or { kind: "pay", p, from (paid), to, amt }. */
+export function moneyLines(year = S.year) {
+  const used = new Set(), out = [];
+  S.items.filter(moneyItem).forEach(i => sharesOf(i).forEach(s => {
+    if (s.p === i.paidBy) return;
+    const pms = sharePayments(i, s.p); pms.forEach(x => used.add(x.id));
+    if (Number(i.year) === year && s.amt >= 0.005) out.push({ kind: "item", i, from: s.p, to: i.paidBy, amt: s.amt, paid: pms.length > 0, pid: pms[0] && pms[0].id });
+  }));
+  S.payments.forEach(p => {
+    if (used.has(p.id) || Number(p.year) !== year || !PEOPLE.includes(p.from) || !PEOPLE.includes(p.to) || p.from === p.to || !(pen(p.amount) > 0)) return;
+    out.push({ kind: "pay", p, from: p.from, to: p.to, amt: pen(p.amount) });
   });
-  S.payments.filter(p => Number(p.year) === S.year && !settled.has(p.id)).forEach(p => { if (owe[p.from] && owe[p.from][p.to] !== undefined) owe[p.from][p.to] -= Number(p.amount) || 0; });
-  const net = {}; PEOPLE.forEach(x => { net[x] = 0; PEOPLE.forEach(y => { net[x] += owe[y][x] - owe[x][y]; }); });
-  /* Fewest payments that clear everything: biggest debtor pays biggest creditor. */
+  return out;
+}
+/* How much a line moves debt from -> to: an unpaid share adds to what "from" owes; a payment takes it off. */
+const owed = l => l.kind === "item" ? (l.paid ? 0 : l.amt) : -l.amt;
+export function ledger() {
+  const paid = {}, share = {}, net = {}; PEOPLE.forEach(p => { paid[p] = 0; share[p] = 0; net[p] = 0; });
+  const bought = yearItems().filter(moneyItem);
+  bought.forEach(i => { paid[i.paidBy] += pen(i.price); sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; }); });
+  moneyLines().forEach(l => { const v = owed(l); net[l.from] -= v; net[l.to] += v; });
+  PEOPLE.forEach(p => { net[p] = pen(net[p]); });
+  /* Fewest payments that clear everything (for the spreadsheet export): biggest debtor pays biggest creditor. */
   const cred = PEOPLE.filter(x => net[x] > 0.005).map(x => ({ x, v: net[x] })).sort((a, b) => b.v - a.v);
   const debt = PEOPLE.filter(x => net[x] < -0.005).map(x => ({ x, v: -net[x] })).sort((a, b) => b.v - a.v);
   const transfers = []; let i = 0, j = 0;
-  while (i < debt.length && j < cred.length) { const v = Math.min(debt[i].v, cred[j].v); transfers.push({ from: debt[i].x, to: cred[j].x, amt: v }); debt[i].v -= v; cred[j].v -= v; if (debt[i].v < 0.005) i++; if (cred[j].v < 0.005) j++; }
+  while (i < debt.length && j < cred.length) { const v = pen(Math.min(debt[i].v, cred[j].v)); transfers.push({ from: debt[i].x, to: cred[j].x, amt: v }); debt[i].v -= v; cred[j].v -= v; if (debt[i].v < 0.005) i++; if (cred[j].v < 0.005) j++; }
   return { net, transfers, paid, share, bought };
 }
 
@@ -244,35 +268,49 @@ export function occDefault(i) {
   return "christmas:" + S.year;
 }
 export function parseOcc(v, fallbackYear) { const [o, y] = String(v || "").split(":"); return { occasion: o === "birthday" ? "birthday" : "christmas", year: Number(y) || fallbackYear || S.year }; }
-/* A payment recorded against one person's share of one gift. */
-/* Every payment recorded against one person's share of a gift, newest first. Normally one; a double-tapped save can leave extras. */
-export function sharePayments(i, p) { return i && i.id ? S.payments.filter(x => x.itemId === i.id && x.from === p).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))) : []; }
-export function sharePayment(i, p) { return sharePayments(i, p)[0]; }
 
 /* What each pair of you owes the other, gift by gift. No routing through a third person,
    so every amount traces back to a purchase (handy for a shared Monzo split). */
 export function pairs() {
-  const bought = ledger().bought, pays = S.payments.filter(p => Number(p.year) === S.year), out = [];
+  const lines = moneyLines(), out = [];
   for (let x = 0; x < PEOPLE.length; x++) for (let y = x + 1; y < PEOPLE.length; y++) {
-    const a = PEOPLE[x], b = PEOPLE[y], lines = [], settled = new Set(); let bal = 0; /* bal > 0 means a owes b */
-    bought.forEach(i => {
-      [[a, b, 1], [b, a, -1]].forEach(([debtor, payer, sign]) => {
-        if (i.paidBy !== payer) return; const sh = sharesOf(i).find(s => s.p === debtor); if (!sh || sh.amt < 0.005) return;
-        const pm = sharePayment(i, debtor);
-        const amt = Math.round(sh.amt * 100) / 100; /* whole pennies, same as the payments recorded */
-        lines.push({ kind: "item", i, from: debtor, to: payer, amt, paid: !!pm, pid: pm && pm.id });
-        if (pm) sharePayments(i, debtor).forEach(x => settled.add(x.id)); else bal += sign * amt; /* a ticked share is settled in full, even if the price changed after */
-      });
-    });
-    pays.forEach(p => {
-      if (settled.has(p.id) || !((p.from === a && p.to === b) || (p.from === b && p.to === a))) return;
-      bal += (p.from === a ? -1 : 1) * (Number(p.amount) || 0);
-      lines.push({ kind: "pay", p, from: p.from, to: p.to, amt: Number(p.amount) || 0 }); /* shown, so nothing counts without being seen */
-    });
-    if (!lines.length) continue;
-    bal = Math.round(bal * 100) / 100;
-    out.push({ a, b, from: bal >= 0 ? a : b, to: bal >= 0 ? b : a, amt: Math.abs(bal), lines });
+    const a = PEOPLE[x], b = PEOPLE[y]; let bal = 0; /* bal > 0 means a owes b */
+    const mine = lines.filter(l => (l.from === a && l.to === b) || (l.from === b && l.to === a));
+    if (!mine.length) continue;
+    mine.forEach(l => { bal += (l.from === a ? 1 : -1) * owed(l); });
+    bal = pen(bal);
+    out.push({ a, b, from: bal >= 0 ? a : b, to: bal >= 0 ? b : a, amt: Math.abs(bal), lines: mine });
   }
   return out;
 }
 export const pairOf = (p, q) => pairs().find(x => (x.a === p && x.b === q) || (x.a === q && x.b === p));
+
+/* ---------- what's new for me ----------
+   S.seen is my own read marker, kept in meta/seen-<name>: { since, notesAt, items: { itemId: time } }.
+   Anything newer than the latest of those for a gift is unread. Nothing shows until the marker has loaded. */
+export function canTalk(i) { return !!i && visibleToMe(i) && !(S.me === i.for && isSibling(i.for)); }
+const lastSeen = id => { const s = S.seen || {}; return [s.since, s.notesAt, id && (s.items || {})[id]].filter(Boolean).map(String).sort().pop() || ""; };
+export function unreadComments(i) {
+  if (!S.seen || !S.me || !canTalk(i)) return 0;
+  const since = lastSeen(i.id); return S.comments.filter(c => c.itemId === i.id && c.by !== S.me && String(c.at || "") > since).length;
+}
+/* Everything that happened that involves me, newest first: comments on gifts I can talk about, payments someone
+   else recorded for me, thank-yous, and gifts given to me. Surprises stay hidden: only gifts I'm allowed to see. */
+export function notifications(seen) {
+  if (!S.me) return [];
+  const out = [], me = S.me, byId2 = id => S.items.find(x => x.id === id);
+  S.comments.forEach(c => { const i = byId2(c.itemId); if (!i || c.by === me || !canTalk(i)) return;
+    out.push({ kind: "comment", at: String(c.at || ""), who: c.by, i, text: String(c.text || ""), href: "#/item/" + i.id }); });
+  S.payments.forEach(p => { if (!p.by || p.by === me || (p.from !== me && p.to !== me) || !p.createdAt) return;
+    out.push({ kind: "payment", at: String(p.createdAt), who: p.by, p, href: "#/money/with/" + (p.from === me ? p.to : p.from) }); });
+  S.items.forEach(i => {
+    if (i.thanks && i.thanks.by && i.thanks.by !== me && i.thanks.at && visibleToMe(i)) out.push({ kind: "thanks", at: String(i.thanks.at), who: i.thanks.by, i, text: String(i.thanks.text || ""), href: "#/item/" + i.id });
+    if (i.for === me && isSibling(me) && isGiven(i) && i.givenAt) out.push({ kind: "given", at: String(i.givenAt), who: i.paidBy || "", i, href: "#/item/" + i.id });
+  });
+  const keep = S.seen; if (seen) S.seen = seen; /* the page keeps showing what was new when you opened it */
+  const since = lastSeen(null);
+  const res = out.filter(n => n.at).sort((a, b) => b.at.localeCompare(a.at)).slice(0, 60)
+    .map(n => Object.assign(n, { unread: !!S.seen && n.at > (n.kind === "comment" ? lastSeen(n.i.id) : since) }));
+  S.seen = keep; return res;
+}
+export const unreadCount = () => notifications().filter(n => n.unread).length;

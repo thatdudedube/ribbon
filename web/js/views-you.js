@@ -46,6 +46,7 @@ export function viewYou(push) {
   <section class="block"><div class="card list">
     ${row("#/profile/" + S.me, "Your sizes, likes and birthday", done ? "What the others see when they shop for you" : "Not filled in yet", done ? "" : `<span class="dot"></span>`)}
     ${row("#/p/" + S.me, "Your wish list", "")}
+    ${(() => { const n = L.unreadCount(); return row("#/you/notifications", "Notifications", n ? `${n} new` : "Comments, payments and thank-yous", n ? `<span class="count">${n}</span>` : ""); })()}
   </div></section>
   <section class="block"><h2 class="kicker">Connect</h2><div class="card list">
     ${row("#/you/connect", "Claude and the Chrome extension", "Ask Claude for gift ideas, or add from any shop in a click")}
@@ -155,4 +156,25 @@ export function introHtml(k) {
   return `<div class="intro-scrim"><div class="introcard" role="dialog" aria-modal="true" aria-labelledby="introTitle">${art}
     <p class="kicker">${k + 1} of ${INTRO.length}</p><h2 id="introTitle" class="display">${esc(st.title)}</h2><p>${esc(st.body)}</p>
     <div class="actions"><button type="button" class="btn big" data-intro="next">${last ? "Get started" : "Next"}</button>${last ? "" : `<button type="button" class="btn big ghost" data-intro="skip">Skip</button>`}</div></div></div>`;
+}
+
+/* ---------- notifications: everything that happened involving you, newest first ---------- */
+const ago = at => { const d = new Date(at); if (isNaN(d)) return ""; const days = Math.floor((Date.now() - d) / 864e5);
+  return days < 1 ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }) : days < 7 ? d.toLocaleDateString("en-GB", { weekday: "short" }) : d.toLocaleDateString("en-GB", { day: "numeric", month: "short" }); };
+const you = p => p === S.me ? "you" : esc(p);
+function noteText(n) {
+  const gift = n.i ? `<b>${esc(n.i.title)}</b>` : "";
+  if (n.kind === "comment") return { title: `${esc(n.who)} commented on ${gift}`, sub: esc(n.text.slice(0, 120)) };
+  if (n.kind === "thanks") return { title: `${esc(n.who)} said thanks for ${gift}`, sub: esc(n.text.slice(0, 120)) };
+  if (n.kind === "given") return { title: `You've been given ${gift}`, sub: "Open it to rate it or say thanks" };
+  const p = n.p; return { title: `${esc(n.who)} recorded a payment`, sub: `${you(p.from).replace(/^you$/, "You")} paid ${you(p.to)} £${(Number(p.amount) || 0).toFixed(2)}` };
+}
+export function viewNotifications() {
+  const list = L.notifications(S.notesBase);
+  return `${bar(backBtn("#/you"), "Notifications")}<div class="pad">
+  ${list.length ? `<div class="card list notes">${list.map(n => { const t = noteText(n);
+    return `<a class="note ${n.unread ? "unread" : ""}" href="${n.href}">${avatar(n.who || S.me, "s")}<span class="atext"><span class="ntitle">${t.title}</span>${t.sub ? `<small>${t.sub}</small>` : ""}</span><span class="when">${n.unread ? `<span class="dot" aria-label="New"></span>` : ""}${esc(ago(n.at))}</span></a>`; }).join("")}</div>
+  <p class="hint">Comments show on gifts you can see. Nothing about your own surprises shows here.</p>`
+  : `<div class="empty"><p><b>Nothing yet</b></p><p class="muted">Comments, payments others record for you and thank-yous will show here.</p></div>`}
+  </div>`;
 }

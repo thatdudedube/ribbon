@@ -16,14 +16,16 @@ function oweCard(t) {
   </a>`;
 }
 /* One line per gift (or lump payment) between two people. */
+/* A payment's note can name a gift; keep it back from the person the gift is a surprise for. */
+export function payNote(p) { const i = p.itemId && S.items.find(x => x.id === p.itemId); if (i && S.me === i.for && L.isSibling(i.for) && !L.isGiven(i)) return ""; return p.note || ""; }
 function pairLine(l, pr) {
-  if (l.kind === "pay") return `<div class="pline">${avatar(l.from, "s")}<span class="atext"><b>${name(l.from)} paid ${name(l.to).replace("You", "you")}</b><small>${esc(fmtDate(l.p.date || l.p.createdAt))}${l.p.note ? " · " + esc(l.p.note) : ""}</small></span><span class="aamt neg-ok">−${gbp(l.amt)}</span></div>`;
+  if (l.kind === "pay") { const note = payNote(l.p); return `<div class="pline">${avatar(l.from, "s")}<span class="atext"><b>${name(l.from)} paid ${name(l.to).replace("You", "you")}</b><small>${esc(fmtDate(l.p.date || l.p.createdAt))}${note ? " · " + esc(note) : ""}</small></span><span class="pright"><span class="aamt neg-ok">−${gbp(l.amt)}</span>${S.readonly ? "" : `<button type="button" class="linkbtn" data-act="delpay" data-id="${esc(l.p.id)}" aria-label="Remove this payment">Remove</button>`}</span></div>`; }
   const i = l.i, secret = S.me === i.for && L.isSibling(i.for) && !L.isGiven(i);
   const what = secret ? "Something for you" : esc(i.title);
   const occ = i.occasion === "birthday" ? `${esc(label(i.for))}'s birthday` : `${esc(label(i.for))}, Christmas`;
   const who = `${name(l.from)} owe${l.from === S.me ? "" : "s"} ${name(l.to).replace("You", "you")}`;
   const btn = S.readonly ? "" : l.paid
-    ? `<button type="button" class="linkbtn" data-act="shareunpaid" data-id="${esc(i.id)}" data-pid="${esc(l.pid)}">Undo</button>`
+    ? `<button type="button" class="linkbtn" data-act="shareunpaid" data-id="${esc(i.id)}" data-p="${esc(l.from)}">Undo</button>`
     : `<button type="button" class="btn small ${l.from === S.me ? "" : "soft"}" data-act="sharepaid" data-id="${esc(i.id)}" data-p="${esc(l.from)}">${l.from === S.me ? "I've paid" : "Paid"}</button>`;
   return `<div class="pline ${l.paid ? "done" : ""}">${secret ? `<span class="avatar s" style="--c:var(--p-${esc(i.for)})">?</span>` : avatar(i.for, "s")}<span class="atext">${secret ? `<b>${what}</b>` : `<a href="#/item/${esc(i.id)}"><b>${what}</b></a>`}<small>${occ} · ${who}</small></span><span class="pright"><span class="aamt">${l.paid ? `<s>${gbp(l.amt)}</s>` : gbp(l.amt)}</span>${l.paid ? `<small class="ok">Paid ✓</small>` : ""}${btn}</span></div>`;
 }
@@ -55,7 +57,7 @@ function activity() {
   return buys.concat(pays).sort((a, b) => String(b.at).localeCompare(String(a.at)));
 }
 function activityRow(a) {
-  if (a.kind === "pay") { const p = a.p; return `<div class="arow">${avatar(p.from, "s")}<span class="atext"><b>${name(p.from)} paid ${name(p.to).replace("You", "you")}</b><small>${esc(fmtDate(p.date || p.createdAt))}${p.note ? " · " + esc(p.note) : ""}</small></span><span class="aamt">${gbp(p.amount)}</span>${S.readonly ? "" : `<button type="button" class="x" data-act="delpay" data-id="${esc(p.id)}" aria-label="Remove this payment">${ICON.close}</button>`}</div>`; }
+  if (a.kind === "pay") { const p = a.p; return `<div class="arow">${avatar(p.from, "s")}<span class="atext"><b>${name(p.from)} paid ${name(p.to).replace("You", "you")}</b><small>${esc(fmtDate(p.date || p.createdAt))}${payNote(p) ? " · " + esc(payNote(p)) : ""}</small></span><span class="aamt">${gbp(p.amount)}</span>${S.readonly ? "" : `<button type="button" class="x" data-act="delpay" data-id="${esc(p.id)}" aria-label="Remove this payment">${ICON.close}</button>`}</div>`; }
   const i = a.i, secret = S.me === i.for && L.isSibling(i.for) && !L.isGiven(i), mine = L.sharesOf(i).find(s => s.p === S.me);
   return `<div class="arow">${avatar(i.paidBy, "s")}<span class="atext"><b>${secret ? `${name(i.paidBy)} bought you something` : `${name(i.paidBy)} bought ${esc(i.title)}`}</b><small>${secret ? "It's a surprise" : `For ${esc(label(i.for))}${mine ? ` · your share ${gbp(mine.amt)}` : ""}`}</small></span><span class="aamt">${secret ? "" : gbp(i.price)}</span></div>`;
 }
