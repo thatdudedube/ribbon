@@ -517,16 +517,21 @@ document.addEventListener("submit", async ev => {
     return;
   }
   if (f.id === "boughtForm") {
+    if (f.dataset.busy) return; /* a second tap mustn't record the payments twice */
     const err = $("#mErr"), price = Math.round(Number(d.price) * 100) / 100, it = byId(f.dataset.id); if (!it) return; if (!(price > 0)) { err.textContent = "Enter what was paid."; return; }
     const was = it.status === "bought";
     if (L.paidBack(it) && (Math.abs(price - Number(it.price)) > 0.004 || d.paidBy !== it.paidBy)) { err.textContent = "The price and who paid are locked because someone has paid back their share. Undo their payment first to change them."; return; }
     const body = Object.assign({ status: "bought", price, paidBy: d.paidBy, claimedBy: d.paidBy, updatedAt: stamp() }, L.parseOcc(d.occasion, was ? Number(it.year) : S.year));
-    if (await write(() => items().doc(it.id).update(body), err)) {
+    f.dataset.busy = "1"; if (btn) btn.disabled = true;
+    const ok = await write(() => items().doc(it.id).update(body), err);
+    if (!ok) { delete f.dataset.busy; if (btn) btn.disabled = false; }
+    if (ok) {
       if (d.monzo === "on") {
         const after = Object.assign({}, it, body);
         for (const s of L.sharesOf(after)) {
           if (s.p === after.paidBy) continue;
-          const amt = Math.round(s.amt * 100) / 100, pm = L.sharePayment(after, s.p);
+          const amt = Math.round(s.amt * 100) / 100, pms = L.sharePayments(after, s.p), pm = pms[0];
+          for (const extra of pms.slice(1)) await write(() => S.db.collection("payments").doc(extra.id).delete()); /* tidy any duplicates */
           if (pm && pm.to === after.paidBy && Math.abs(Number(pm.amount) - amt) < 0.005) continue;
           if (pm) await write(() => S.db.collection("payments").doc(pm.id).delete());
           await write(() => S.db.collection("payments").add({ year: Number(after.year), from: s.p, to: after.paidBy, amount: amt, itemId: it.id, note: "Monzo split · " + it.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() }));

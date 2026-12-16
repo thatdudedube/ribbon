@@ -91,7 +91,7 @@ export function ledger() {
   const settled = new Set();
   bought.forEach(i => {
     paid[i.paidBy] += Number(i.price);
-    sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; if (p === i.paidBy) return; const pm = sharePayment(i, p); if (pm) settled.add(pm.id); else owe[p][i.paidBy] += amt; });
+    sharesOf(i).forEach(({ p, amt }) => { share[p] += amt; if (p === i.paidBy) return; const pms = sharePayments(i, p); if (pms.length) pms.forEach(x => settled.add(x.id)); else owe[p][i.paidBy] += amt; });
   });
   S.payments.filter(p => Number(p.year) === S.year && !settled.has(p.id)).forEach(p => { if (owe[p.from] && owe[p.from][p.to] !== undefined) owe[p.from][p.to] -= Number(p.amount) || 0; });
   const net = {}; PEOPLE.forEach(x => { net[x] = 0; PEOPLE.forEach(y => { net[x] += owe[y][x] - owe[x][y]; }); });
@@ -245,7 +245,9 @@ export function occDefault(i) {
 }
 export function parseOcc(v, fallbackYear) { const [o, y] = String(v || "").split(":"); return { occasion: o === "birthday" ? "birthday" : "christmas", year: Number(y) || fallbackYear || S.year }; }
 /* A payment recorded against one person's share of one gift. */
-export function sharePayment(i, p) { return i.id ? S.payments.find(x => x.itemId === i.id && x.from === p) : undefined; }
+/* Every payment recorded against one person's share of a gift, newest first. Normally one; a double-tapped save can leave extras. */
+export function sharePayments(i, p) { return i && i.id ? S.payments.filter(x => x.itemId === i.id && x.from === p).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || ""))) : []; }
+export function sharePayment(i, p) { return sharePayments(i, p)[0]; }
 
 /* What each pair of you owes the other, gift by gift. No routing through a third person,
    so every amount traces back to a purchase (handy for a shared Monzo split). */
@@ -259,13 +261,13 @@ export function pairs() {
         const pm = sharePayment(i, debtor);
         const amt = Math.round(sh.amt * 100) / 100; /* whole pennies, same as the payments recorded */
         lines.push({ kind: "item", i, from: debtor, to: payer, amt, paid: !!pm, pid: pm && pm.id });
-        if (pm) settled.add(pm.id); else bal += sign * amt; /* a ticked share is settled in full, even if the price changed after */
+        if (pm) sharePayments(i, debtor).forEach(x => settled.add(x.id)); else bal += sign * amt; /* a ticked share is settled in full, even if the price changed after */
       });
     });
     pays.forEach(p => {
       if (settled.has(p.id) || !((p.from === a && p.to === b) || (p.from === b && p.to === a))) return;
       bal += (p.from === a ? -1 : 1) * (Number(p.amount) || 0);
-      if (!p.itemId) lines.push({ kind: "pay", p, from: p.from, to: p.to, amt: Number(p.amount) || 0 });
+      lines.push({ kind: "pay", p, from: p.from, to: p.to, amt: Number(p.amount) || 0 }); /* shown, so nothing counts without being seen */
     });
     if (!lines.length) continue;
     bal = Math.round(bal * 100) / 100;
