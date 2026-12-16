@@ -190,3 +190,15 @@ test("notifications show payments someone else recorded for you, and thank-yous"
   assert.deepStrictEqual(L.notifications().map(n => `${n.kind}:${n.unread}`), ["thanks:true", "payment:true", "payment:false"], "own payments and others' between themselves are left out; older than the last look isn't new");
   assert.strictEqual(L.unreadCount(), 2);
 });
+
+test("carry-over stays as last agreed, in every year, until someone changes it", () => {
+  const b = { Emeka: 330, Dube: 330, Chioma: 330, Mum: 150, Dad: 150 }, sp = CONFIG.history[0].splits;
+  setup("Dube", [], { config: { history: [
+    { fromYear: 0, carry: false, budgets: b, splits: sp, agreedAt: "2026-11-01" },
+    { fromYear: 2027, carry: false, budgets: Object.assign({}, b, { Mum: 200 }), splits: sp, agreedAt: "2026-11-20" },
+    { fromYear: 2026, carry: true, budgets: b, splits: sp, agreedAt: "2026-12-10" } ] } });
+  [2025, 2026, 2027, 2030].forEach(y => assert.strictEqual(L.cfgFor(y).carry, true, `on in ${y}`));
+  assert.strictEqual(L.cfgFor(2027).budgets.Mum, 200, "budgets still follow their own years");
+  S.config.history.push({ fromYear: 2028, carry: false, budgets: b, splits: sp, agreedAt: "2027-01-05" });
+  assert.strictEqual(L.cfgFor(2026).carry, false, "turning it off is also a standing change");
+});
