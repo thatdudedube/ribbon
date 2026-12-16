@@ -8,8 +8,15 @@ export function cfgHistory() {
   if (Array.isArray(c.history) && c.history.length) return c.history.slice().sort((a, b) => Number(a.fromYear) - Number(b.fromYear));
   return [{ fromYear: 0, budgets: c.budgets || DEFAULT_CONFIG.budgets, splits: c.splits || DEFAULT_CONFIG.splits, carry: !!c.carry }];
 }
+/* Carry-over is one standing switch, not a per-year one: whatever was agreed most recently applies to every
+   year until someone changes it, so a budget change for another year can't quietly turn it off. */
+export function standingCarry() {
+  const h = cfgHistory().slice().sort((a, b) => String(a.agreedAt || "").localeCompare(String(b.agreedAt || "")) || Number(a.fromYear) - Number(b.fromYear));
+  return !!(h.length && h[h.length - 1].carry);
+}
 export function cfgFor(y) {
   const h = cfgHistory(); let best = h[0]; h.forEach(e => { if (Number(e.fromYear) <= y) best = e; });
+  best = Object.assign({}, best, { carry: standingCarry() });
   if (!(best.splits || {}).Parents) {
     const m = (best.splits || {}).Mum || {}, d = (best.splits || {}).Dad || {}; const par = {};
     PEOPLE.forEach(p => { par[p] = Math.round(((Number(m[p]) || 0) + (Number(d[p]) || 0)) / 2 * 10) / 10; });
