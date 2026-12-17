@@ -158,6 +158,12 @@ async function addItem(who, item) {
   const ref = await db.collection("items").add(JSON.parse(JSON.stringify(item)));   /* drops undefined fields */
   return ref.id;
 }
+/* Changes through a key: 200 a day per person, so a runaway client can't do much. */
+async function countEdit(who) {
+  const day = new Date().toISOString().slice(0, 10), uref = db.doc(`usage/edit_${who.name}_${day}`);
+  const n = await db.runTransaction(async tx => { const s = await tx.get(uref); const c = (s.exists ? s.data().count : 0) + 1; tx.set(uref, { count: c, name: who.name, day }); return c; });
+  if (n > 200) throw new Error("That's the limit for changes through a key today. Try again tomorrow.");
+}
 function cors(req, res) {
   res.set({ "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "Authorization, Content-Type, Accept, Mcp-Session-Id, Mcp-Protocol-Version, Last-Event-ID", "Access-Control-Allow-Methods": "GET, POST, OPTIONS", "Access-Control-Max-Age": "3600", "Cache-Control": "no-store" });
   if (req.method === "OPTIONS") { res.status(204).end(); return true; }
@@ -193,7 +199,11 @@ exports.mcp = onRequest({ timeoutSeconds: 60 }, async (req, res) => {
   try {
     const who = await keyOwner(req);
     if (!who) { res.set("WWW-Authenticate", 'Bearer realm="Ribbon"'); res.status(401).json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: BAD_KEY } }); return; }
-    let cache; const ctx = { viewer: who.name, today: L.londonToday(), world: () => cache || (cache = world()), addItem: item => addItem(who, item) };
+    let cache; const ctx = { viewer: who.name, today: L.londonToday(), world: () => cache || (cache = world()), addItem: item => addItem(who, item),
+      updateItem: async (id, patch) => { await countEdit(who); await db.collection("items").doc(id).update(JSON.parse(JSON.stringify(Object.assign({}, patch, { updatedAt: new Date().toISOString() })))); cache = null; },
+      deleteItem: async id => { await countEdit(who); await db.collection("items").doc(id).delete(); cache = null; },
+      setPrefs: async (person, patch) => { await countEdit(who); const ref = db.doc("prefs/" + person), cur = await ref.get();
+        await ref.set(Object.assign({}, cur.exists ? cur.data() : {}, patch, { updatedAt: new Date().toISOString(), by: who.name })); cache = null; } };
     const out = await MCP.handlePost(jsonBody(req), ctx);
     if (out.body === null) res.status(out.status).end(); else res.status(out.status).json(out.body);
   } catch (e) { logger.error("mcp", e); res.status(500).json({ jsonrpc: "2.0", id: null, error: { code: -32603, message: "Internal error" } }); }

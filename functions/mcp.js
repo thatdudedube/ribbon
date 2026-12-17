@@ -1,6 +1,7 @@
 /* Ribbon as an MCP server: lets Claude (or any MCP client) read the family's lists and save gift ideas.
    This file is the protocol and the tools only. It is handed a `ctx` by index.js:
-     { viewer, today, world(): Promise<{items, prefs, config}>, addItem(body): Promise<id> }
+     { viewer, today, world(): Promise<{items, prefs, config}>, addItem(body): Promise<id>,
+       updateItem(id, patch), deleteItem(id), setPrefs(person, patch) }
    Transport: Streamable HTTP, stateless, plain JSON responses (no SSE stream is offered). */
 const A = require("./access");
 const { RECIPS } = require("./lib");
@@ -10,8 +11,18 @@ const SERVER = { name: "ribbon", title: "Ribbon", version: "1.0.0" };
 const INSTRUCTIONS = `Ribbon is a family's gift planner: wish lists, surprise ideas, budgets and past gifts with ratings.
 To recommend a present, call get_gift_brief for the person first. It returns their sizes, likes and dislikes, budget left, what is already on their list, and how past gifts were rated. Lean towards what scored 4-5 stars, avoid what scored 1-2 and anything under "not_keen_on", and don't repeat what is already listed or already given.
 Suggest specific, buyable things. Prices are in GBP and the family shops in the UK. When the user likes an idea, save it with add_gift_idea, with a real product link, the price and an image if you have them.
-You act as one family member and see only what they may see: their own surprises are hidden from you too. Never guess at or speculate about what others are planning for the user.`;
+You act as one family member and see only what they may see: their own surprises are hidden from you too. Never guess at or speculate about what others are planning for the user.
+get_upcoming lists birthdays and Christmas coming up, with what the user has claimed or bought for each person, the best ideas still free and budget left: use it for daily briefs and reminders. You can also claim a gift ("I'll get this"), mark it bought (with the price), set its stage (ordered, arrived, wrapped), mark it given, edit or remove ideas, rate a present the user received, and update profiles (sizes, likes, dislikes, birthdays). Each change notifies the family exactly as the app does. Only make a change when the user asks for it.`;
 
+const gift = { type: "string", description: "The gift's id (from get_gift_brief, get_upcoming or search_gifts) or words from its name." };
+const personOpt = { type: "string", description: "Whose list, to narrow a name match. Optional." };
+function change(name, title, description, properties, required, destructive = false) {
+  return { name, title, description, inputSchema: { type: "object", properties, required, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: destructive, idempotentHint: false },
+    run: async (ctx, a) => { const plan = A.planChange(ctx.viewer, await ctx.world(), ctx.today, name, a);
+      if (plan.kind === "prefs") await ctx.setPrefs(plan.person, plan.patch); else if (plan.kind === "delete") await ctx.deleteItem(plan.id); else await ctx.updateItem(plan.id, plan.patch);
+      return { done: true, change: plan.summary }; } };
+}
 const person = { type: "string", enum: RECIPS, description: "Whose list. One of the family members." };
 const TOOLS = [
   { name: "list_people", title: "List the family",
@@ -45,6 +56,25 @@ const TOOLS = [
       const id = await ctx.addItem(item);
       return { saved: true, id, title: item.title, where: A.whereItWent(ctx.viewer, item) };
     } }
+,
+  { name: "get_upcoming", title: "What's coming up",
+    description: "Birthdays and Christmas within the next N days (default 60), soonest first. For each: the date, days away, what YOU have claimed or bought for that person and occasion (and its stage), whether others are sorting something, the best unclaimed ideas, and budget left. Also lists presents you bought that should now be marked as given. Use for daily briefs and buy-by reminders.",
+    inputSchema: { type: "object", properties: { days: { type: "integer", description: "How far ahead to look, 1-366. Default 60." } }, additionalProperties: false }, annotations: { readOnlyHint: true },
+    run: async (ctx, a) => A.upcoming(ctx.viewer, await ctx.world(), ctx.today, a.days) },
+  change("claim_gift", "Claim a gift", "\"I'll get this\": reserve an idea so nobody else buys it. Only when the user says they'll get it.", { gift, person: personOpt }, ["gift"]),
+  change("unclaim_gift", "Unclaim a gift", "Put a gift the user claimed (but hasn't bought) back up for grabs.", { gift, person: personOpt }, ["gift"]),
+  change("mark_bought", "Mark a gift as bought", "Record that a present has been bought, with what it cost. It then counts against that person's budget and is hidden from them until given. Occasion defaults to whichever of their birthday or Christmas is sooner.",
+    { gift, person: personOpt, price_gbp: { type: "number", description: "What was paid. Defaults to the idea's price." }, occasion: { type: "string", enum: ["birthday", "christmas"] }, paid_by: { type: "string", description: "Who paid, if not the user." } }, ["gift"]),
+  change("set_gift_stage", "Set a bought gift's stage", "Where a bought present is: ordered, arrived or wrapped.", { gift, person: personOpt, stage: { type: "string", enum: ["ordered", "arrived", "wrapped"] } }, ["gift", "stage"]),
+  change("mark_given", "Mark a gift as given", "Record that a bought present has been handed over. A sibling then gets a notification to see and rate it.", { gift, person: personOpt }, ["gift"]),
+  change("update_gift_idea", "Edit a gift idea", "Change an idea's name, price, link, photo or note (or most_wanted on the user's own wishes).",
+    { gift, person: personOpt, title: { type: "string" }, price_gbp: { type: "number" }, link: { type: "string" }, image_url: { type: "string" }, note: { type: "string" }, most_wanted: { type: "boolean" } }, ["gift"]),
+  change("remove_gift_idea", "Remove a gift idea", "Delete an idea (or take one of the user's own wishes off their list). Only when the user asks.", { gift, person: personOpt }, ["gift"], true),
+  change("rate_gift", "Rate a present", "Rate a present the user received once it's marked as given (or, for Mum and Dad, how they liked it): 1-5 stars, optional tags and a comment. The giver is notified.",
+    { gift, person: personOpt, stars: { type: "integer" }, tags: { type: "array", items: { type: "string" } }, comment: { type: "string" } }, ["gift", "stars"]),
+  change("update_profile", "Update a profile", "Update sizes, likes, dislikes, notes or birthday for the user, Mum or Dad (siblings edit their own). Give only what changes.",
+    { person: { type: "string", enum: RECIPS }, sizes: { type: "object", description: "Any of: tops, trousers, shoes, dress, otherSizes." }, likes: { type: "object", description: "Any of: colours, brands, hobbies, scents." },
+      dislikes: { type: "string" }, notes: { type: "string" }, birthday: { type: "string", description: "MM-DD, e.g. 09-14." } }, ["person"])
 ];
 function needPerson(p) { const r = RECIPS.find(x => x.toLowerCase() === String(p || "").toLowerCase()); if (!r) throw new Error(`Unknown person. Use one of: ${RECIPS.join(", ")}.`); return r; }
 

@@ -111,7 +111,7 @@ test("MCP: handshake, tool list and the shape of a reply", async () => {
   assert.strictEqual((await MCP.handleMessage(rpc("initialize", { protocolVersion: "1999-01-01" }), ctx)).result.protocolVersion, "2025-06-18", "an unknown version gets one we support");
   assert.deepStrictEqual(await MCP.handlePost({ jsonrpc: "2.0", method: "notifications/initialized" }, ctx), { status: 202, body: null });
   const tools = (await MCP.handleMessage(rpc("tools/list"), ctx)).result.tools;
-  assert.deepStrictEqual(tools.map(t => t.name), ["list_people", "get_gift_brief", "search_gifts", "add_gift_idea"]);
+  assert.deepStrictEqual(tools.map(t => t.name), ["list_people", "get_gift_brief", "search_gifts", "add_gift_idea", "get_upcoming", "claim_gift", "unclaim_gift", "mark_bought", "set_gift_stage", "mark_given", "update_gift_idea", "remove_gift_idea", "rate_gift", "update_profile"]);
   for (const t of tools) { assert.strictEqual(t.inputSchema.type, "object"); assert.ok(t.description.length > 40); assert.strictEqual(t.run, undefined); }
   assert.strictEqual((await MCP.handleMessage(rpc("nope"), ctx)).error.code, -32601);
   assert.strictEqual((await MCP.handlePost("not json", ctx)).status, 400);

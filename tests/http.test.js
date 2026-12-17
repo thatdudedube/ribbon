@@ -95,3 +95,16 @@ test("a key stops working when it's revoked, or when its owner is no longer a me
   delete DATA.members.u2;
   assert.strictEqual((await http(f.mcp, { method: "POST", path: "/k/" + keys.Chioma, body: rpc("tools/list") })).status, 401);
 });
+
+test("MCP changes: claim and buy through a key, then see it in get_upcoming", opts, async () => {
+  const f = load(); DATA.members.u9 = { name: "Emeka" }; const key = (await f.createToken.run({ auth: { uid: "u9" }, data: { label: "Muse" } })).token;
+  const call = (name, args) => http(f.mcp, { method: "POST", path: "/", headers: { Authorization: "Bearer " + key }, body: rpc("tools/call", { name, arguments: args }) }).then(r => { if (!r.body || !r.body.result) throw new Error("HTTP " + r.status + " " + JSON.stringify(r.body)); return r.body.result; });
+  const c = await call("claim_gift", { gift: "Film camera" }); assert.equal(c.isError, false, c.content[0].text);
+  const b = await call("mark_bought", { gift: "Film camera", price_gbp: 75 }); assert.equal(b.isError, false, b.content[0].text);
+  const w = Object.values(DATA.items).find(i => i.title === "Film camera"); assert.equal(w.status, "bought"); assert.equal(w.paidBy, "Emeka"); assert.ok(w.updatedAt);
+  const u = await call("get_upcoming", { days: 366 }); const occ = w.occasion === "birthday" ? u.structuredContent.occasions.find(o => o.person === "Chioma") : u.structuredContent.occasions.find(o => o.occasion === "christmas").people.find(p => p.person === "Chioma");
+  assert.ok(occ.yours.some(g => g.title === "Film camera" && /bought/.test(g.state)), "bought gift shows under its occasion (" + w.occasion + ")");
+  const bad = await call("claim_gift", { gift: "Leather weekend bag" }); assert.equal(bad.isError, true); assert.match(bad.content[0].text, /Dube is already getting it/);
+  const p = await call("update_profile", { person: "Mum", likes: { scents: "Jo Malone" } }); assert.equal(p.isError, false);
+  assert.equal(DATA.prefs.Mum.favs.scents, "Jo Malone");
+});

@@ -120,4 +120,143 @@ function duplicateOf(viewer, items, item, year) {
   return items.find(i => i.for === item.for && inList(i, year) && canSee(viewer, i) && (similar(i.title, item.title) || (item.link && i.link === item.link))) || null;
 }
 
-module.exports = { TARGETS, label, canSee, describe, giftsFor, pastGiftsFor, search, cfgFor, budgetFor, people, brief, newItem, whereItWent, duplicateOf, visibleOnOwn, isGiven };
+
+/* ---------- what's coming up, for a daily brief ---------- */
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+function nextDate(mm, dd, t) { const n = daysUntil(mm, dd, t); const x = new Date(Date.UTC(t.y, t.m - 1, t.d) + n * 864e5); return { days_away: n, date: iso(x.getUTCFullYear(), x.getUTCMonth() + 1, x.getUTCDate()), year: x.getUTCFullYear() }; }
+/* Where the viewer stands on a present for one person and one occasion. */
+function standing(viewer, world, today, person, occasion, year) {
+  const mineTo = i => (i.claimedBy === viewer || i.paidBy === viewer);
+  const forThem = world.items.filter(i => isFor(i, person) && canSee(viewer, i));
+  const bought = forThem.filter(i => i.status === "bought" && Number(i.year) === year && (i.occasion || "christmas") === occasion);
+  const claimed = forThem.filter(i => i.status === "claimed" && inList(i, today.y));
+  const yours = bought.filter(mineTo).map(i => ({ id: i.id, title: i.title, state: isGiven(i) ? "given" : "bought" + (i.stage ? " · " + i.stage : "") }))
+    .concat(claimed.filter(mineTo).map(i => ({ id: i.id, title: i.title, state: "claimed (not bought yet)" })));
+  const ideas = giftsFor(viewer, world.items, person, today.y).filter(g => g.status === "idea" || g.status === undefined)
+    .sort((a, b) => Number(b.most_wanted) - Number(a.most_wanted)).slice(0, 4).map(g => ({ id: g.id, title: g.title, price_gbp: g.price_gbp, list: g.list, most_wanted: g.most_wanted }));
+  const others = bought.filter(i => !mineTo(i)).length + claimed.filter(i => !mineTo(i)).length;
+  const total = budgetFor(world.config, world.items, person, today.y, today), spent = round2(spentIn(world.items, person, today.y));
+  return { yours, others_sorting: others, ideas_to_pick_from: ideas, budget_left_gbp: round2(total - spent) };
+}
+function upcoming(viewer, world, today, days = 60) {
+  days = Math.max(1, Math.min(366, Number(days) || 60)); const out = [];
+  for (const r of RECIPS) {
+    const b = ((world.prefs || {})[r] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) continue;
+    const [mm, dd] = b.split("-").map(Number), n = nextDate(mm, dd, today); if (n.days_away > days) continue;
+    const e = { occasion: "birthday", person: r, relation: r === viewer ? "you" : isSibling(r) ? "sibling" : "parent", date: n.date, days_away: n.days_away };
+    if (r === viewer) e.note = "Your own birthday. What the others are planning is hidden.";
+    else Object.assign(e, standing(viewer, world, today, r, "birthday", n.year));
+    out.push(e);
+  }
+  const x = nextDate(12, 25, today);
+  if (x.days_away <= days) out.push({ occasion: "christmas", date: x.date, days_away: x.days_away,
+    people: RECIPS.filter(r => r !== viewer && r !== "Dad").map(r => r === "Mum"
+      ? Object.assign({ person: "Mum & Dad" }, standing(viewer, world, today, "Mum", "christmas", x.year))
+      : Object.assign({ person: r }, standing(viewer, world, today, r, "christmas", x.year))) });
+  const toGive = world.items.filter(i => i.status === "bought" && !i.given && (i.paidBy || i.claimedBy) === viewer).filter(i => {
+    let mm = 12, dd = 25; if (i.occasion === "birthday") { const b = ((world.prefs || {})[i.for] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) return false; [mm, dd] = b.split("-").map(Number); }
+    return Date.UTC(Number(i.year), mm - 1, dd) < Date.UTC(today.y, today.m - 1, today.d); }).map(i => ({ id: i.id, title: i.title, for: label(i.for) }));
+  return { today: iso(today.y, today.m, today.d), within_days: days, occasions: out.sort((a, b) => a.days_away - b.days_away), to_mark_as_given: toGive };
+}
+
+/* ---------- changes made through a key: the same rules as the buttons in the app ---------- */
+const STAGES = ["ordered", "arrived", "wrapped"];
+const SIZE_KEYS = ["tops", "trousers", "shoes", "dress", "otherSizes"], FAV_KEYS = ["colours", "brands", "hobbies", "scents"];
+function canEditItem(viewer, i) { if (i.for === viewer) return visibleOnOwn(i); return !isSibling(i.for) || !visibleOnOwn(i) || !i.addedBy; }
+/* A gift by id, or by words in its title (optionally only for one person). */
+function findGift(viewer, items, ref, person, today) {
+  const q = clean(ref, 200); if (!q) throw new Error("Say which gift: its id from Ribbon, or words from its name.");
+  const seen = items.filter(i => canSee(viewer, i));
+  const byId = seen.find(i => i.id === q); if (byId) return byId;
+  const who = person ? TARGETS.find(r => r.toLowerCase() === String(person).toLowerCase()) : null;
+  const low = q.toLowerCase(); let hits = seen.filter(i => (!who || isFor(i, who)) && String(i.title || "").toLowerCase().includes(low));
+  const current = hits.filter(i => inList(i, today.y) || (i.status === "bought" && Number(i.year) >= today.y - 1)); if (current.length) hits = current;
+  if (!hits.length) throw new Error(`No gift matching "${q}"${who ? " for " + label(who) : ""}. Use get_gift_brief or search_gifts to find it.`);
+  if (hits.length > 1) throw new Error(`More than one gift matches "${q}": ${hits.slice(0, 6).map(i => `"${i.title}" for ${label(i.for)} (id ${i.id})`).join(", ")}. Use the id.`);
+  return hits[0];
+}
+function defaultOccasion(world, item, today) {
+  const b = ((world.prefs || {})[item.for === "Parents" ? "Mum" : item.for] || {}).birthday;
+  const x = nextDate(12, 25, today);
+  if (/^\d{2}-\d{2}$/.test(b || "")) { const [mm, dd] = b.split("-").map(Number), n = nextDate(mm, dd, today); if (n.days_away < x.days_away) return { occasion: "birthday", year: n.year }; }
+  return { occasion: "christmas", year: x.year };
+}
+/* Returns { kind: "update"|"delete"|"prefs", id?, person?, patch?, summary } or throws an Error fit to show. */
+function planChange(viewer, world, today, action, a) {
+  a = a || {};
+  if (action === "update_profile") {
+    const r = TARGETS.find(x => x !== "Parents" && x.toLowerCase() === String(a.person || "").toLowerCase()); if (!r) throw new Error(`Whose profile? One of: ${RECIPS.join(", ")}.`);
+    if (!(r === viewer || !isSibling(r))) throw new Error(`Only ${r} can change ${r}'s own profile.`);
+    const cur = (world.prefs || {})[r] || {}, patch = {};
+    if (a.sizes && typeof a.sizes === "object") { patch.sizes = Object.assign({}, cur.sizes || {}); for (const k of SIZE_KEYS) if (a.sizes[k] != null) patch.sizes[k] = clean(a.sizes[k], 80); }
+    if (a.likes && typeof a.likes === "object") { patch.favs = Object.assign({}, cur.favs || {}); for (const k of FAV_KEYS) if (a.likes[k] != null) patch.favs[k] = clean(a.likes[k], 200); }
+    if (a.dislikes != null) patch.dislikes = clean(a.dislikes, 300);
+    if (a.notes != null) patch.text = clean(a.notes, 600);
+    if (a.birthday != null) { const b = clean(a.birthday, 5); if (b && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(b)) throw new Error("Birthday is MM-DD, e.g. 09-14."); patch.birthday = b; }
+    if (!Object.keys(patch).length) throw new Error("Say what to change: sizes, likes, dislikes, notes or birthday.");
+    return { kind: "prefs", person: r, patch, summary: `Updated ${r}'s profile: ${Object.keys(patch).map(k => k === "favs" ? "likes" : k === "text" ? "notes" : k).join(", ")}` };
+  }
+  const i = findGift(viewer, world.items, a.gift, a.person, today), name = `"${i.title}" for ${label(i.for)}`;
+  const recipient = isMine(viewer, i);
+  switch (action) {
+    case "claim_gift":
+      if (recipient) throw new Error("You can't claim a present on your own list.");
+      if (i.status !== "idea") throw new Error(i.status === "claimed" ? (i.claimedBy === viewer ? "You've already claimed it." : `${i.claimedBy || "Someone"} is already getting it.`) : "It's already bought.");
+      return { kind: "update", id: i.id, patch: { status: "claimed", claimedBy: viewer }, summary: `You're getting ${name}. Nobody else will buy it.` };
+    case "unclaim_gift":
+      if (i.status !== "claimed" || i.claimedBy !== viewer) throw new Error("Only a gift you've claimed (and not bought) can be unclaimed.");
+      return { kind: "update", id: i.id, patch: { status: "idea", claimedBy: "", paidBy: "" }, summary: `${name} is back up for grabs.` };
+    case "mark_bought": {
+      if (recipient) throw new Error("You can't mark your own present as bought.");
+      if (i.status === "bought") throw new Error("It's already marked as bought. Change the price or payer in the app.");
+      if (i.status === "claimed" && i.claimedBy && i.claimedBy !== viewer && i.claimedBy !== a.paid_by) throw new Error(`${i.claimedBy} has claimed it. Only they can mark it bought.`);
+      const price = round2(a.price_gbp != null ? a.price_gbp : i.price); if (!(price > 0 && price < 100000)) throw new Error("What did it cost? Give price_gbp.");
+      const payer = a.paid_by ? PEOPLE.find(p => p.toLowerCase() === String(a.paid_by).toLowerCase()) : viewer; if (!payer || payer === i.for) throw new Error(`Who paid? One of: ${PEOPLE.filter(p => p !== i.for).join(", ")}.`);
+      let occ = defaultOccasion(world, i, today);
+      if (a.occasion) { const o = String(a.occasion).toLowerCase(); if (!["birthday", "christmas"].includes(o)) throw new Error("Occasion is birthday or christmas.");
+        if (o === "christmas") occ = { occasion: "christmas", year: nextDate(12, 25, today).year };
+        else { const b = ((world.prefs || {})[i.for === "Parents" ? "Mum" : i.for] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) throw new Error(`There's no birthday saved for ${label(i.for)}.`);
+          const [mm, dd] = b.split("-").map(Number); occ = { occasion: "birthday", year: nextDate(mm, dd, today).year }; } }
+      return { kind: "update", id: i.id, patch: { status: "bought", price, paidBy: payer, claimedBy: payer, occasion: occ.occasion, year: occ.year }, summary: `Bought ${name} for £${price.toFixed(2)} (${occ.occasion} ${occ.year}, paid by ${payer === viewer ? "you" : payer}).` };
+    }
+    case "set_gift_stage": {
+      if (recipient || i.status !== "bought") throw new Error("Only a bought gift for someone else has a stage.");
+      const st = String(a.stage || "").toLowerCase(); if (!STAGES.includes(st)) throw new Error("Stage is ordered, arrived or wrapped.");
+      return { kind: "update", id: i.id, patch: { stage: st }, summary: `${name}: ${st}.` };
+    }
+    case "mark_given":
+      if (recipient || i.status !== "bought") throw new Error("Only a bought gift for someone else can be marked as given.");
+      if (i.given) throw new Error("It's already marked as given.");
+      return { kind: "update", id: i.id, patch: { given: true, givenAt: new Date().toISOString() }, summary: `Marked ${name} as given.${isSibling(i.for) ? ` ${i.for} can now see and rate it.` : ""}` };
+    case "update_gift_idea": {
+      if (!canEditItem(viewer, i)) throw new Error("You can't edit that one: it's someone else's own wish.");
+      const patch = {};
+      if (a.title != null) { const t = clean(a.title, 200); if (!t) throw new Error("The new name is empty."); patch.title = t; }
+      if (a.price_gbp != null) { const pr = round2(a.price_gbp); if (!(pr > 0 && pr < 100000)) throw new Error("The price should be a number of pounds.");
+        if (recipient) throw new Error("Change the price of your own wishes in the app.");   /* same answer whatever its status, so nothing is given away */
+        if (i.status === "bought") throw new Error("Change a bought gift's price in the app."); patch.price = pr; }
+      if (a.link != null) { const l = a.link ? httpUrl(a.link) : ""; if (a.link && !l) throw new Error("That link should start with https://"); patch.link = l; }
+      if (a.image_url != null) patch.image = a.image_url ? httpUrl(a.image_url) : "";
+      if (a.note != null) patch.note = clean(a.note, 200);
+      if (a.most_wanted != null) { if (i.for !== viewer) throw new Error("Only your own wishes can be marked most wanted."); patch.mostWanted = !!a.most_wanted; }
+      if (!Object.keys(patch).length) throw new Error("Say what to change: title, price_gbp, link, image_url, note or most_wanted.");
+      return { kind: "update", id: i.id, patch, summary: `Updated ${name}: ${Object.keys(patch).join(", ")}.` };
+    }
+    case "remove_gift_idea": {
+      if (!canEditItem(viewer, i)) throw new Error("You can't remove that one: it's someone else's own wish.");
+      if (recipient) {   /* as in the app: if someone is already getting it, it's only hidden from you, and the answer is the same either way */
+        return i.status !== "idea" ? { kind: "update", id: i.id, patch: { hiddenByOwner: true }, summary: `Removed "${i.title}" from your list.` } : { kind: "delete", id: i.id, summary: `Removed "${i.title}" from your list.` }; }
+      if (i.status === "bought") throw new Error("It's been bought. Undo the purchase in the app first.");
+      return { kind: "delete", id: i.id, summary: `Deleted ${name} for everyone.` };
+    }
+    case "rate_gift": {
+      if (!(isGiven(i) && (isSibling(i.for) ? viewer === i.for : true))) throw new Error(isSibling(i.for) ? `Only ${i.for} can rate a present given to them, once it's marked as given.` : "Only a gift marked as given can be rated.");
+      const stars = Math.round(Number(a.stars)); if (!(stars >= 1 && stars <= 5)) throw new Error("Stars are 1 to 5.");
+      const tags = (Array.isArray(a.tags) ? a.tags : []).map(t => clean(t, 30)).filter(Boolean).slice(0, 6);
+      return { kind: "update", id: i.id, patch: { rating: { stars, tags, comment: clean(a.comment, 300), by: viewer, at: new Date().toISOString() } }, summary: `Rated ${name} ${"★".repeat(stars)}.` };
+    }
+  }
+  throw new Error("Unknown change.");
+}
+
+module.exports = { upcoming, planChange, findGift, canEditItem, TARGETS, label, canSee, describe, giftsFor, pastGiftsFor, search, cfgFor, budgetFor, people, brief, newItem, whereItWent, duplicateOf, visibleOnOwn, isGiven };
