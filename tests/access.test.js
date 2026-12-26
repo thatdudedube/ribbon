@@ -51,7 +51,7 @@ test("parents' lists include joint presents and ideas carried over from earlier 
   assert.deepStrictEqual(A.giftsFor("Emeka", ITEMS, "Dad", 2026).map(g => g.id), ["joint", "old"]);
   assert.strictEqual(A.brief("Emeka", WORLD, "Mum", today).budget_gbp.spent, 50, "a joint present counts half");
   const everyone = A.people("Chioma", WORLD, today);
-  assert.deepStrictEqual(everyone.map(p => [p.name, p.relation]), [["Emeka", "sibling"], ["Dube", "sibling"], ["Chioma", "you"], ["Mum", "parent"], ["Dad", "parent"]]);
+  assert.deepStrictEqual(everyone.map(p => [p.name, p.relation]), [["Emeka", "sibling"], ["Dube", "sibling"], ["Chioma", "you"], ["Toby", "sibling"], ["Oluchi", "sibling"], ["Mum", "parent"], ["Dad", "parent"]]);
   assert.strictEqual(everyone[2].ideas_on_list, 2, "her own count covers only what she can see");
 });
 
@@ -59,10 +59,10 @@ test("the key's view matches the app's own rules for every person and every gift
   const web = path.join(__dirname, "..", "web", "js");
   const { S } = await import(path.join(web, "state.js")); const L = await import(path.join(web, "logic.js"));
   Object.assign(S, { year: 2026, items: ITEMS, config: WORLD.config, prefs: WORLD.prefs, payments: [], picks: [], proposals: [] });
-  for (const me of ["Emeka", "Dube", "Chioma"]) {
+  for (const me of ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"]) {
     S.me = me;
     for (const i of ITEMS) assert.strictEqual(A.canSee(me, i), L.visibleToMe(i), `${me} / ${i.id}`);
-    for (const r of ["Emeka", "Dube", "Chioma", "Mum", "Dad"]) {
+    for (const r of ["Emeka", "Dube", "Chioma", "Toby", "Oluchi", "Mum", "Dad"]) {
       const app = L.shownItems(r).filter(i => !(L.hiddenFor(r) && L.isGiven(i))).map(i => i.id).sort();
       assert.deepStrictEqual(A.giftsFor(me, ITEMS, r, 2026).map(g => g.id).sort(), app, `${me} looking at ${r}`);
       assert.strictEqual(A.budgetFor(WORLD.config, ITEMS, r, 2026, today), L.budgetInfo(r).total, `budget for ${r}`);
@@ -138,4 +138,24 @@ test("MCP: saving an idea, and errors the model can act on", async () => {
   assert.strictEqual((await call(ctx, "add_gift_idea", { person: "Chioma", title: "Weekend bag", allow_duplicate: true })).isError, false);
   assert.strictEqual((await call(ctx, "get_gift_brief", { person: "Nobody" })).isError, true);
   assert.strictEqual((await MCP.handleMessage(rpc("tools/call", { name: "delete_everything" }), ctx)).error.code, -32602);
+});
+
+test("Toby and Oluchi never see anything about Victor and Theresa through a key", () => {
+  for (const cousin of ["Toby", "Oluchi"]) {
+    assert.deepStrictEqual(A.people(cousin, WORLD, today).map(p => p.name), ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"], `${cousin}'s people`);
+    assert.throws(() => A.brief(cousin, WORLD, "Mum", today), /Unknown person/);
+    assert.throws(() => A.brief(cousin, WORLD, "Dad", today), /Unknown person/);
+    assert.throws(() => A.newItem(cousin, { for: "Theresa", title: "Scarf" }), /Who is it for/);
+    assert.throws(() => A.newItem(cousin, { for: "Mum & Dad", title: "Hamper" }), /Who is it for/);
+    assert.deepStrictEqual(A.targetsFor(cousin), ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"]);
+    const up = JSON.stringify(A.upcoming(cousin, WORLD, today, 366));
+    assert.ok(!/"Mum"|"Dad"|Theresa|Victor|Parents/.test(up), `${cousin}'s upcoming mentions the parents`);
+    ITEMS.filter(i => ["Mum", "Dad", "Parents"].includes(i.for)).forEach(i => {
+      assert.ok(!A.canSee(cousin, i), `${cousin} can see ${i.id}`);
+      assert.deepStrictEqual(A.search(cousin, ITEMS, i.title.slice(0, 6)).filter(g => g.id === i.id), [], `${cousin} finds ${i.id} by search`);
+    });
+    assert.ok(!Object.keys(A.forViewer(cousin, WORLD).prefs).some(k => k === "Mum" || k === "Dad"), "no profiles for them either");
+  }
+  assert.strictEqual(A.resolve("Theresa"), "Mum"); assert.strictEqual(A.resolve("victor"), "Dad"); assert.strictEqual(A.resolve("Victor & Theresa"), "Parents");
+  assert.strictEqual(A.brief("Dube", WORLD, "Mum", today).person, "Mum", "the three of you still can");
 });

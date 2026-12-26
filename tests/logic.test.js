@@ -82,7 +82,7 @@ test("who owes whom: costs split by the agreed shares, settled in the fewest pay
     item({ for: "Dad", status: "claimed", price: 999, claimedBy: "Dube" }) /* not bought: no money moves */
   ]);
   let g = L.ledger();
-  assert.deepStrictEqual(Object.fromEntries(Object.entries(g.net).map(([k, v]) => [k, Math.round(v * 100) / 100])), { Emeka: 45, Dube: -5, Chioma: -40 });
+  assert.deepStrictEqual(Object.fromEntries(Object.entries(g.net).map(([k, v]) => [k, Math.round(v * 100) / 100])), { Emeka: 45, Dube: -5, Chioma: -40, Toby: 0, Oluchi: 0 });
   assert.deepStrictEqual(g.transfers.map(t => [t.from, t.to, Math.round(t.amt * 100) / 100]), [["Chioma", "Emeka", 40], ["Dube", "Emeka", 5]]);
   assert.strictEqual(Math.round(Object.values(g.net).reduce((a, b) => a + b, 0) * 100), 0, "debts and credits cancel out");
   S.payments = [{ year: 2026, from: "Chioma", to: "Emeka", amount: 40 }, { year: 2026, from: "Dube", to: "Emeka", amount: 5 }, { year: 2025, from: "Dube", to: "Emeka", amount: 500 }];
@@ -90,13 +90,13 @@ test("who owes whom: costs split by the agreed shares, settled in the fewest pay
   assert.deepStrictEqual(g.transfers, [], "everyone is square once the payments are recorded; other years don't count");
 });
 
-test("budget carry-over: underspend carries in full, overspend comes off, capped at a quarter", t => {
+test("budget carry-over: underspend carries in full, overspend comes off, capped at £50", t => {
   t.mock.timers.enable({ apis: ["Date"], now: new Date("2027-03-01T12:00:00") });
   const spend = (who, price) => item({ for: who, year: 2026, status: "bought", price, paidBy: "Emeka" });
   setup("Emeka", [spend("Mum", 120), spend("Dad", 160), spend("Dube", 500)], { year: 2027 });
   assert.deepStrictEqual(L.budgetInfo("Mum"), { base: 150, carry: 30, pending: 0, total: 180 });
   assert.deepStrictEqual(L.budgetInfo("Dad"), { base: 150, carry: -10, pending: 0, total: 140 });
-  assert.deepStrictEqual(L.budgetInfo("Dube"), { base: 330, carry: -82.5, pending: 0, total: 247.5 });
+  assert.deepStrictEqual(L.budgetInfo("Dube"), { base: 330, carry: -50, pending: 0, total: 280 }, "an overspend takes £50 off at most");
   assert.strictEqual(L.overState(155, 150), "slight");
   assert.strictEqual(L.overState(170, 150), "over");
   assert.strictEqual(L.overState(150, 150), "");
@@ -201,4 +201,42 @@ test("carry-over stays as last agreed, in every year, until someone changes it",
   assert.strictEqual(L.cfgFor(2027).budgets.Mum, 200, "budgets still follow their own years");
   S.config.history.push({ fromYear: 2028, carry: false, budgets: b, splits: sp, agreedAt: "2027-01-05" });
   assert.strictEqual(L.cfgFor(2026).carry, false, "turning it off is also a standing change");
+});
+
+test("Toby and Oluchi never see Victor and Theresa, even if their data slips through", async () => {
+  const { PLAN_2027, label } = await import(path.join(web, "state.js"));
+  const gifts = [item({ id: "kettle", for: "Mum", addedBy: "Dube", price: 40 }), item({ id: "joint", for: "Parents", addedBy: "Dube", status: "bought", paidBy: "Dube", price: 100 }),
+    item({ id: "tie", for: "Dad", addedBy: "Emeka" }), item({ id: "watch", for: "Toby", addedBy: "Dube" }), item({ id: "bag", for: "Dube", addedBy: "Dube" })];
+  setup("Toby", gifts, { prefs: { Mum: { birthday: "01-05" }, Dad: { birthday: "01-06" } },
+    comments: [{ id: "c", itemId: "kettle", for: "Mum", by: "Chioma", text: "Good one", at: "2099-01-01" }], seen: { since: "2000-01-01", items: {} } });
+  assert.deepStrictEqual(L.myRecips(), ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"]);
+  assert.deepStrictEqual(ids(L.listItems()), ["bag", "watch"], "the parents' gifts are gone");
+  assert.deepStrictEqual(ids(L.shownItems("Toby")), [], "and his own surprise stays hidden");
+  ["kettle", "joint", "tie"].forEach(id => assert.ok(!L.visibleToMe(S.items.find(i => i.id === id)), id));
+  assert.deepStrictEqual(L.searchItems("ket"), []);
+  assert.strictEqual(L.notifications().length, 0, "no news about the parents' gifts");
+  assert.ok(!L.inbox().some(x => /Theresa|Victor/.test(x.title || "")), "no birthday nudges for them");
+  assert.ok(!L.canEditProfile("Mum") && L.canEditProfile("Toby"));
+  assert.ok(!L.xmasProgress().others.some(r => r === "Mum" || r === "Dad"));
+  assert.deepStrictEqual(L.votersFor("Mum"), ["Emeka", "Dube", "Chioma"]);
+  assert.deepStrictEqual(L.payersFor("Dad"), ["Emeka", "Dube", "Chioma"]);
+  S.me = "Dube";
+  assert.ok(L.visibleToMe(S.items[0]) && L.canEditProfile("Mum"), "the three of you still see and edit them");
+  assert.strictEqual(label("Mum"), "Theresa"); assert.strictEqual(label("Parents"), "Victor & Theresa");
+  /* a proposal changing Theresa's budget: Toby is told nothing about it */
+  S.me = "Toby";
+  const pr = { fromYear: 2026, budgets: Object.assign({}, CONFIG.history[0].budgets, { Mum: 200 }), splits: CONFIG.history[0].splits, carry: true };
+  assert.deepStrictEqual(L.proposalDiff(pr).filter(d => d.who === "Mum"), []);
+  S.me = "Dube"; assert.strictEqual(L.proposalDiff(pr).filter(d => d.who === "Mum").length, 1);
+});
+
+test("the agreed 2027 plan: every present adds up to 100% and the year comes out as agreed", async () => {
+  const { PLAN_2027 } = await import(path.join(web, "state.js"));
+  Object.entries(PLAN_2027.splits).forEach(([r, sp]) => assert.strictEqual(Object.values(sp).reduce((a, b) => a + b, 0), 100, r));
+  const pays = {}; ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"].forEach(p => { pays[p] = 0; });
+  Object.entries(PLAN_2027.splits).forEach(([r, sp]) => Object.entries(sp).forEach(([p, v]) => { pays[p] += PLAN_2027.budgets[r] * v / 100; }));
+  assert.deepStrictEqual(pays, { Emeka: 625, Dube: 625, Chioma: 350, Toby: 490, Oluchi: 410 });
+  /* the ranking holds on every present: Dube and Emeka, then Toby, then Oluchi, then Chioma */
+  const rank = ["Dube", "Emeka", "Toby", "Oluchi", "Chioma"];
+  Object.values(PLAN_2027.splits).forEach(sp => { const order = rank.filter(p => p in sp); for (let k = 1; k < order.length; k++) assert.ok(sp[order[k - 1]] >= sp[order[k]], JSON.stringify(sp)); assert.ok(sp.Toby === undefined || ((sp.Dube || 99) > sp.Toby && (sp.Emeka || 99) > sp.Toby), "Toby never matches Dube or Emeka"); });
 });

@@ -10,8 +10,9 @@ const web = path.join(__dirname, "..", "web", "js");
 let S, L;
 test.before(async () => { ({ S } = await import(path.join(web, "state.js"))); L = await import(path.join(web, "logic.js")); });
 
-const PEOPLE = ["Emeka", "Dube", "Chioma"];
-const FOR = ["Emeka", "Dube", "Chioma", "Mum", "Dad", "Parents"];
+const PEOPLE = ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"];
+const CIRCLE = ["Emeka", "Dube", "Chioma"];
+const FOR = ["Emeka", "Dube", "Chioma", "Toby", "Oluchi", "Mum", "Dad", "Parents"];
 const YEARS = [2025, 2026, 2027];
 const pen = v => Math.round((Number(v) || 0) * 100) / 100;
 const near = (a, b, tol = 0.004) => Math.abs(a - b) <= tol;
@@ -22,9 +23,9 @@ function rng(seed) { let s = seed >>> 0; return () => { s = (s + 0x6D2B79F5) >>>
 function randomSplits(r) {
   const pick = a => a[Math.floor(r() * a.length)];
   const out = {};
-  ["Emeka", "Dube", "Chioma", "Mum", "Dad"].forEach(rec => {
+  ["Emeka", "Dube", "Chioma", "Toby", "Oluchi", "Mum", "Dad"].forEach(rec => {
     const sp = {};
-    PEOPLE.forEach(p => { if (p === rec) return; sp[p] = pick([0, 10, 20, 25, 30, 33.3, 35, 37.5, 40, 50, 60, 70, 100]); });
+    (["Mum", "Dad"].includes(rec) ? CIRCLE : PEOPLE).forEach(p => { if (p === rec) return; sp[p] = pick([0, 10, 20, 25, 30, 33.3, 35, 37.5, 40, 50, 60, 70, 100]); });
     if (r() < 0.05) Object.keys(sp).forEach(k => { sp[k] = 0; }); /* nobody set */
     out[rec] = sp;
   });
@@ -38,7 +39,7 @@ function scenario(seed) {
   const n = 1 + Math.floor(r() * 14);
   for (let k = 0; k < n; k++) {
     const f = pick(FOR), status = pick(["idea", "claimed", "bought", "bought", "bought"]);
-    const payers = PEOPLE.filter(p => p !== f);
+    const payers = (["Mum", "Dad", "Parents"].includes(f) ? CIRCLE : PEOPLE).filter(p => p !== f);
     items.push({ id: "i" + k, for: f, year: pick(YEARS), status, title: "Gift " + k, addedBy: "Dube",
       paidBy: status === "bought" ? pick([...payers, ...payers, ...payers, "", "Mum"]) : "",
       price: pick([0, null, 0.01, 9.99, 10, 33.33, 36, 52.5, 89.81, 100, 169.99, 250, "45.5", 1234.56]) });
@@ -69,7 +70,7 @@ function reference(sc, year) {
   const splitOf = (i) => {
     const all = splitsFor(Number(i.year));
     if (i.for !== "Parents") return all[i.for] || {};
-    const m = all.Mum || {}, d = all.Dad || {}, o = {}; PEOPLE.forEach(p => { o[p] = Math.round(((Number(m[p]) || 0) + (Number(d[p]) || 0)) / 2 * 10) / 10; }); return o;
+    const m = all.Mum || {}, d = all.Dad || {}, o = {}; CIRCLE.forEach(p => { o[p] = Math.round(((Number(m[p]) || 0) + (Number(d[p]) || 0)) / 2 * 10) / 10; }); return o;
   };
   const owe = {}; PEOPLE.forEach(a => { owe[a] = {}; PEOPLE.forEach(b => { owe[a][b] = 0; }); });
   const used = new Set();
@@ -78,6 +79,7 @@ function reference(sc, year) {
     const sp = splitOf(i); let tot = 0; for (const k in sp) tot += Number(sp[k]) || 0; if (!tot) tot = 100;
     for (const p of PEOPLE) {
       if (p === i.paidBy) continue;
+      if (["Mum", "Dad", "Parents"].includes(i.for) && !CIRCLE.includes(p)) continue; /* never a share */
       const linked = sc.payments.filter(x => x.itemId === i.id && x.from === p && x.to === i.paidBy);
       linked.forEach(x => used.add(x.id));
       if (linked.length) continue; /* settled, whatever was paid */
@@ -110,7 +112,7 @@ test(`who owes whom matches a separate working-out across ${RUNS} random familie
     for (const year of YEARS) {
       load(sc, year);
       const ref = reference(sc, year), net = L.ledger().net;
-      for (let x = 0; x < 3; x++) for (let y = x + 1; y < 3; y++) {
+      for (let x = 0; x < PEOPLE.length; x++) for (let y = x + 1; y < PEOPLE.length; y++) {
         const a = PEOPLE[x], b = PEOPLE[y];
         assert.ok(near(pairBal(a, b), bal(ref, a, b)), `seed ${seed} year ${year}: ${a}/${b} app ${pairBal(a, b)} vs ${bal(ref, a, b)}`);
         const pr = L.pairOf(a, b);
@@ -219,4 +221,23 @@ test("worked example: the tree, the sunglasses and a payment to the wrong person
   sc.items[1].year = 2027; /* sunglasses moved to next year's birthday */
   load(sc, 2026); assert.strictEqual(pairBal("Chioma", "Dube"), 0);
   load(sc, 2027); assert.strictEqual(pairBal("Chioma", "Dube"), 45);
+});
+
+/* What Toby or Oluchi's phone receives: no gifts for Victor and Theresa, no payments between other people.
+   Whatever involves them must come out exactly as it does on the full data. */
+test(`Toby and Oluchi see the same money with them as everyone else does, on filtered data (${RUNS} families)`, () => {
+  for (let seed = 1; seed <= RUNS; seed++) {
+    const sc = scenario(seed);
+    for (const year of YEARS) {
+      load(sc, year, "Dube");
+      const full = {}; PEOPLE.forEach(a => PEOPLE.forEach(b => { if (a !== b) full[a + b] = pairBal(a, b); }));
+      for (const cousin of ["Toby", "Oluchi"]) {
+        const items = sc.items.filter(i => !["Mum", "Dad", "Parents"].includes(i.for)), payments = sc.payments.filter(p => p.from === cousin || p.to === cousin);
+        Object.assign(S, { me: cousin, items, payments });
+        PEOPLE.filter(p => p !== cousin).forEach(o => assert.ok(near(pairBal(cousin, o), full[cousin + o]), `seed ${seed} ${year}: ${cousin}/${o} ${pairBal(cousin, o)} vs ${full[cousin + o]}`));
+        assert.ok(L.pairs().every(pr => pr.a === cousin || pr.b === cousin), `seed ${seed}: ${cousin} sees other people's pairs`);
+        L.moneyLines(year).forEach(l => { const i = l.i || {}; assert.ok(!["Mum", "Dad", "Parents"].includes(i.for), `seed ${seed}: a parents' gift reached ${cousin}`); });
+      }
+    }
+  }
 });
