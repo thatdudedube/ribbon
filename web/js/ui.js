@@ -29,7 +29,7 @@ export const ICON = {
 };
 
 /* ---------- people ---------- */
-export const initials = r => r === "Parents" ? "M&D" : String(r || "?").slice(0, 1);
+export const initials = r => r === "Parents" ? "V&T" : String(label(r) || "?").slice(0, 1);
 export function avatar(r, size = "m", badge = "") {
   return `<span class="avatar ${size}${r === "Parents" ? " duo" : ""}" style="--c:var(--p-${esc(r)})" aria-hidden="true">${esc(initials(r))}${badge}</span>`;
 }
@@ -93,7 +93,7 @@ export const REDUCED = typeof matchMedia === "function" && matchMedia("(prefers-
 export function confetti(n) {
   if (REDUCED) return; const c = document.getElementById("confetti"); const ctx = c.getContext("2d");
   const dpr = devicePixelRatio || 1; c.width = innerWidth * dpr; c.height = innerHeight * dpr;
-  const cs = getComputedStyle(document.documentElement); const cols = ["--p-Emeka", "--p-Dube", "--p-Chioma", "--p-Mum", "--p-Dad", "--ribbon"].map(v => cs.getPropertyValue(v).trim());
+  const cs = getComputedStyle(document.documentElement); const cols = ["--p-Emeka", "--p-Dube", "--p-Chioma", "--p-Toby", "--p-Oluchi", "--p-Mum", "--p-Dad", "--ribbon"].map(v => cs.getPropertyValue(v).trim());
   const P = Array.from({ length: n || 120 }, () => ({ x: c.width / 2 + (Math.random() - .5) * 80 * dpr, y: c.height * 0.42, vx: (Math.random() - .5) * 14 * dpr, vy: (-Math.random() * 13 - 5) * dpr, w: (Math.random() * 6 + 5) * dpr, h: (Math.random() * 10 + 6) * dpr, a: Math.random() * 6, va: (Math.random() - .5) * 0.35, c: cols[Math.floor(Math.random() * cols.length)] }));
   const t0 = performance.now();
   (function f(t) {

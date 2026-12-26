@@ -24,7 +24,7 @@ function personCaption(r, season) {
 function personTile(r, season) {
   const [cap, cls] = personCaption(r, season);
   const tick = season && L.sortedFor(r) ? `<span class="tick">${ICON.check}</span>` : "";
-  return `<a class="person" href="#/p/${r}" style="--c:var(--p-${r})">${avatar(r, "xl", tick)}<b>${esc(r)}</b><small class="${cls}">${esc(cap)}</small></a>`;
+  return `<a class="person" href="#/p/${r}" style="--c:var(--p-${r})">${avatar(r, "xl", tick)}<b>${esc(label(r))}</b><small class="${cls}">${esc(cap)}</small></a>`;
 }
 function inboxHtml() {
   const tasks = L.inbox().filter(t => !dismissed(t.k));
@@ -39,7 +39,7 @@ function inboxHtml() {
     </div>`).join("")}</div>${tasks.length > 3 && !S.inboxAll ? `<button type="button" class="linkbtn" data-act="inboxall">Show ${tasks.length - 3} more</button>` : ""}</section>`;
 }
 export function viewPeople() {
-  const others = RECIPS.filter(r => r !== S.me);
+  const others = L.myRecips().filter(r => r !== S.me);
   const season = L.inXmasSeason() && todayDate().getMonth() !== 0;
   const mine = L.shownItems(S.me).filter(i => !L.isGiven(i)).length;
   const pg = season ? L.xmasProgress() : null;
@@ -57,7 +57,7 @@ export function viewPeople() {
 
 /* ---------- switching person without going home ---------- */
 export function switcherSheet(current) {
-  openSheet(`<h2>Switch list</h2><div class="switch">${RECIPS.map(r => `<a class="switchrow" href="#/p/${r}" data-go ${r === current ? `aria-current="page"` : ""} style="--c:var(--p-${r})">${avatar(r, "m")}<span><b>${r === S.me ? "Your wish list" : esc(r)}</b><small>${esc(personCaption(r, false)[0])}</small></span>${r === current ? ICON.check : ""}</a>`).join("")}</div>`);
+  openSheet(`<h2>Switch list</h2><div class="switch">${L.myRecips().map(r => `<a class="switchrow" href="#/p/${r}" data-go ${r === current ? `aria-current="page"` : ""} style="--c:var(--p-${r})">${avatar(r, "m")}<span><b>${r === S.me ? "Your wish list" : esc(label(r))}</b><small>${esc(personCaption(r, false)[0])}</small></span>${r === current ? ICON.check : ""}</a>`).join("")}</div>`);
 }
 
 /* ---------- one person's list ---------- */
@@ -76,7 +76,7 @@ function rankRow(r) {
   return `<p class="rankrow">${mine ? `You've ranked your top ${mine}.` : "Which would you pick?"} <button type="button" class="linkbtn" data-act="rankpicks" data-r="${r}">${mine ? "Change" : "Rank your top 3"}</button></p>`;
 }
 export function viewPerson(r, tab) {
-  if (!RECIPS.includes(r)) return notFound();
+  if (!RECIPS.includes(r) || !L.canSee(r)) return notFound();
   const mine = L.hiddenFor(r), sib = L.isSibling(r);
   const all = L.shownItems(r).filter(i => !L.isGiven(i)); /* given gifts move to History (or Received) */
   const wish = sib ? all.filter(L.visibleOnOwn) : all;
@@ -92,22 +92,22 @@ export function viewPerson(r, tab) {
   else if (tab === "wish" || tab === "surprises") {
     const list = (tab === "wish" ? wish : surprises).slice().sort(mine ? (a, b) => ((b.mostWanted ? 1 : 0) - (a.mostWanted ? 1 : 0)) || String(a.title).localeCompare(b.title) : sortForBuying);
     const intro = mine ? "Everyone can see these. You won't see who's getting what."
-      : tab === "surprises" ? `${esc(r)} can't see these. Only you and ${esc(PEOPLE.filter(p => p !== r && p !== S.me).join(" and "))} can.`
-      : sib ? `What ${esc(r)} has asked for.` : "";
+      : tab === "surprises" ? `${esc(label(r))} can't see these. Only you and ${esc(L.listNames(PEOPLE.filter(p => p !== r && p !== S.me)))} can.`
+      : sib ? `What ${esc(label(r))} has asked for.` : "";
     const none = mine ? empty("Your wish list is empty", "Add a few things you'd like, so the others aren't guessing.")
-      : tab === "surprises" ? empty("Nothing under wraps yet", `Add an idea ${esc(r)} hasn't asked for. It stays hidden from them.`)
-      : sib ? empty(`${esc(r)} hasn't asked for anything yet`, "You can still add something under wraps.")
-      : empty(`No ideas for ${esc(r)} yet`, "Add the first one.");
+      : tab === "surprises" ? empty("Nothing under wraps yet", `Add an idea ${esc(label(r))} hasn't asked for. It stays hidden from them.`)
+      : sib ? empty(`${esc(label(r))} hasn't asked for anything yet`, "You can still add something under wraps.")
+      : empty(`No ideas for ${esc(label(r))} yet`, "Add the first one.");
     body = `${intro ? `<p class="intro">${tab === "surprises" ? ICON.lock : ""}${intro}</p>` : ""}${list.length ? `<div class="grid">${list.map(i => giftCard(i, mine)).join("")}</div>${mine ? "" : rankRow(r)}` : none}`;
   }
   else if (tab === "ideas") body = ideasTab(r);
   else if (tab === "history") body = historyTab(r);
   else if (tab === "received") body = received.length ? `<p class="intro">Rate what you were given. It helps everyone choose better next time.</p><div class="rows">${received.map(historyRow).join("")}</div>` : empty("Nothing here yet", "Gifts show up here once the others mark them as given.");
   const canAdd = !S.readonly && (tab === "wish" || tab === "surprises");
-  return `<header class="bar">${backBtn("#/", "Everyone")}<button type="button" class="switcher" data-act="switch" data-r="${r}">${avatar(r, "xs")}<span class="sr">Switch list. Showing </span><span>${mine ? "You" : esc(r)}</span>${ICON.down}</button><a class="iconbtn" href="#/profile/${r}" aria-label="${mine ? "Your" : esc(r) + "'s"} sizes and likes">${ICON.tag}</a></header>
+  return `<header class="bar">${backBtn("#/", "Everyone")}<button type="button" class="switcher" data-act="switch" data-r="${r}">${avatar(r, "xs")}<span class="sr">Switch list. Showing </span><span>${mine ? "You" : esc(label(r))}</span>${ICON.down}</button><a class="iconbtn" href="#/profile/${r}" aria-label="${mine ? "Your" : esc(label(r)) + "'s"} sizes and likes">${ICON.tag}</a></header>
   <section class="phead" style="--c:var(--p-${r})">
     ${avatar(r, "l")}
-    <div><h1 class="display">${mine ? "Your wish list" : esc(r)}</h1>
+    <div><h1 class="display">${mine ? "Your wish list" : esc(label(r))}</h1>
     ${bd && bd.soon ? `<p class="kicker ${bd.urgent ? "warn" : "gold"}">${esc(L.bdayText(r, true))} · ${esc(bd.label)}</p>` : ""}</div>
   </section>
   ${budgetLine(r)}
@@ -119,7 +119,7 @@ export function viewPerson(r, tab) {
 /* ---------- ideas from Claude ---------- */
 function ideasTab(r) {
   const t = L.tasteFor(r), ai = S.ai && S.ai.r === r ? S.ai : null, sib = L.isSibling(r);
-  let h = `<div class="aihead"><span class="aiicon">${ICON.spark}</span><div><h2>Stuck for ideas?</h2><p>Claude reads ${esc(r)}'s list, sizes and likes, and how past gifts were rated, then suggests things ${esc(r)} doesn't already have.</p></div></div>`;
+  let h = `<div class="aihead"><span class="aiicon">${ICON.spark}</span><div><h2>Stuck for ideas?</h2><p>Claude reads ${esc(label(r))}'s list, sizes and likes, and how past gifts were rated, then suggests things ${esc(label(r))} doesn't already have.</p></div></div>`;
   if (S.sample === null) return h + `<p class="hint">Ideas aren't available right now.</p>`;
   h += `<form id="aiForm" data-r="${r}" class="aiform"><label class="sr" for="ai-hint">Anything in mind?</label><input id="ai-hint" name="hint" maxlength="120" autocomplete="off" placeholder="Anything in mind? e.g. under £40, for the new flat" value="${esc((ai && ai.hint) || "")}"><button class="btn" type="submit" ${ai && ai.loading ? "disabled" : ""}>${ai && ai.loading ? "Thinking…" : ai && ai.ideas ? "Try again" : "Suggest ideas"}</button></form>`;
   if (ai && ai.err) h += `<p class="err">${esc(ai.err)}</p>`;
@@ -129,7 +129,7 @@ function ideasTab(r) {
       <p>${esc(x.why || "")}</p>
       <div class="ideaact"><button type="button" class="btn small ${x.added ? "soft" : ""}" data-act="aiadd" data-k="${k}" ${x.added ? "disabled" : ""}>${x.added ? "Saved" : sib ? "Save under wraps" : "Add to list"}</button><a class="btn small ghost" target="_blank" rel="noopener" href="https://www.google.com/search?tbm=shop&q=${encodeURIComponent(x.title + (x.where && x.where !== "experience" ? " " + x.where : ""))}">Find it ${ICON.out}</a>${x.where ? `<span class="where">${esc(x.where)}</span>` : ""}</div>
     </article>`).join("")}</div><p class="hint">Prices are rough guesses. Check them before buying.</p>`;
-  if (t.rated.length) h += `<section class="taste"><h2 class="kicker">What ${esc(r)} has loved</h2>
+  if (t.rated.length) h += `<section class="taste"><h2 class="kicker">What ${esc(label(r))} has loved</h2>
     ${t.loved.length ? `<p>${t.loved.slice(0, 4).map(i => `${esc(i.title)} ${stars(i.rating.stars)}`).join(" · ")}</p>` : ""}
     ${t.missed.length ? `<p class="muted">Didn't land: ${t.missed.slice(0, 3).map(i => esc(i.title) + ((i.rating.tags || []).length ? ` (${esc(i.rating.tags.join(", ").toLowerCase())})` : "")).join(", ")}</p>` : ""}</section>`;
   return h + `<a class="aside" href="#/you/connect">${ICON.plug}<span><b>Prefer to ask Claude yourself?</b> Connect Ribbon to Claude and it can read these lists and save ideas for you.</span>${ICON.right}</a>`;
@@ -142,11 +142,11 @@ function historyRow(i) {
       <span>${rt && rt.stars ? stars(rt.stars) + (rt.comment ? ` “${esc(rt.comment)}”` : "") : L.isGiven(i) ? "Not rated yet" : statusChip(i)}</span>
       ${(rt && (rt.tags || []).length) ? `<span class="tags">${rt.tags.map(t => `<span class="tagchip">${esc(t)}</span>`).join("")}</span>` : ""}</span></a>
     ${i.thanks ? `<div class="thanks">${i.thanks.photo ? `<img src="${esc(i.thanks.photo)}" alt="Photo of ${esc(i.title)}" loading="lazy">` : ""}${i.thanks.text ? `<p>“${esc(i.thanks.text)}” <span class="muted">${esc(label(i.thanks.by || i.for))}</span></p>` : ""}</div>` : ""}
-    ${mine ? `<div class="hact"><button type="button" class="btn small ${rt && rt.stars ? "soft" : ""}" data-act="rate" data-id="${esc(i.id)}">${rt && rt.stars ? "Change rating" : L.isSibling(i.for) ? "Rate it" : "Rate for " + esc(i.for)}</button><button type="button" class="btn small soft" data-act="thanks" data-id="${esc(i.id)}">${i.thanks ? "Edit thank-you" : L.isSibling(i.for) ? "Say thanks" : "Add a note or photo"}</button></div>` : ""}</article>`;
+    ${mine ? `<div class="hact"><button type="button" class="btn small ${rt && rt.stars ? "soft" : ""}" data-act="rate" data-id="${esc(i.id)}">${rt && rt.stars ? "Change rating" : L.isSibling(i.for) ? "Rate it" : "Rate for " + esc(label(i.for))}</button><button type="button" class="btn small soft" data-act="thanks" data-id="${esc(i.id)}">${i.thanks ? "Edit thank-you" : L.isSibling(i.for) ? "Say thanks" : "Add a note or photo"}</button></div>` : ""}</article>`;
 }
 function historyTab(r) {
   const hist = S.items.filter(i => i.for === r && i.status === "bought").sort((a, b) => Number(b.year) - Number(a.year) || String(a.title).localeCompare(b.title));
-  if (!hist.length) return empty(`Nothing bought for ${esc(r)} yet`, "Gifts move here once they're marked as given.");
+  if (!hist.length) return empty(`Nothing bought for ${esc(label(r))} yet`, "Gifts move here once they're marked as given.");
   const t = L.tasteFor(r); const years = [...new Set(hist.map(i => Number(i.year)))];
   return `${t.rated.length ? `<p class="intro">${t.rated.length} rated, ${t.avg.toFixed(1)} out of 5 on average.</p>` : ""}${years.map(y => `<h2 class="kicker yearhead">${y}</h2><div class="rows">${hist.filter(i => Number(i.year) === y).map(historyRow).join("")}</div>`).join("")}`;
 }
@@ -175,7 +175,7 @@ export function viewItem(id) {
   const hide = L.progressHidden(i), u = safeUrl(i.link), img = safeUrl(i.image), sib = L.isSibling(i.for), mineList = i.for === S.me;
   const backTo = "#/p/" + (i.for === "Parents" ? "Mum" : i.for);
   const kicker = mineList ? (L.isGiven(i) ? "A gift you received" : "On your wish list")
-    : L.isSurprise(i) ? `Under wraps for ${esc(i.for)}` : i.for === "Parents" ? "A joint gift for Mum & Dad" : sib ? `On ${esc(i.for)}'s wish list` : `For ${esc(i.for)}`;
+    : L.isSurprise(i) ? `Under wraps for ${esc(label(i.for))}` : i.for === "Parents" ? "A joint gift for Victor & Theresa" : sib ? `On ${esc(label(i.for))}'s wish list` : `For ${esc(label(i.for))}`;
   let h = `<header class="bar over">${backBtn(backTo)}<span class="grow"></span>${L.canEdit(i) ? `<a class="btn soft small" href="#/item/${esc(i.id)}/edit">${ICON.edit}Edit</a>` : ""}</header>
   <div class="itemhero ${img ? "" : "none"}" style="--c:var(--p-${esc(i.for)})"><span class="phicon">${ICON.gift}</span>${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer" onerror="this.parentNode.classList.add('none');this.remove()">` : ""}</div>
   <section class="itemmain">
@@ -203,7 +203,7 @@ export function viewItem(id) {
   h += `</section>`;
   const pk = L.pickScores(i.for).find(s => s.id === i.id);
   if (pk && i.status !== "bought") h += `<section class="panel slim"><p>${L.topPickId(i.for) === i.id ? `<span class="chip top">Top pick</span> ` : ""}${pk.votes.map(v => `${esc(v.voter === S.me ? "You" : v.voter)} ranked it #${v.rank}`).join(" · ")}</p></section>`;
-  if (!(mineList && sib)) h += `<section class="panel"><h2 class="kicker">${ICON.chat}Talk it over${sib ? ` <span class="muted">· ${esc(i.for)} can't see this</span>` : ""}</h2><div id="cmts" class="cmts">${commentsHtml(i)}</div>
+  if (!(mineList && sib)) h += `<section class="panel"><h2 class="kicker">${ICON.chat}Talk it over${sib ? ` <span class="muted">· ${esc(label(i.for))} can't see this</span>` : ""}</h2><div id="cmts" class="cmts">${commentsHtml(i)}</div>
     ${S.readonly ? "" : `<form id="cmtForm" data-id="${esc(i.id)}" class="cmtform"><input id="cmt-t" name="text" aria-label="Write a message" maxlength="300" autocomplete="off" placeholder="Write a message"><button class="btn small" type="submit">Send</button></form>`}</section>`;
   /* One clear next step, pinned to the bottom of the screen. */
   let cta = "";
@@ -212,7 +212,7 @@ export function viewItem(id) {
     if (i.status === "idea") cta = `<button type="button" class="btn big" data-act="claim" data-id="${id2}">I'll get this</button><button type="button" class="btn big soft" data-act="bought" data-id="${id2}">Already bought it</button>`;
     else if (i.status === "claimed") cta = `<button type="button" class="btn big" data-act="bought" data-id="${id2}">Mark as bought</button>${i.claimedBy === S.me ? `<button type="button" class="btn big soft" data-act="unclaim" data-id="${id2}">I'm not getting it</button>` : ""}`;
     else if (!L.isGiven(i)) cta = `<button type="button" class="btn big" data-act="given" data-id="${id2}">Mark as given</button>`;
-    else if (L.canRate(i)) cta = `<button type="button" class="btn big ${i.rating && i.rating.stars ? "soft" : ""}" data-act="rate" data-id="${id2}">${i.rating && i.rating.stars ? "Change rating" : L.isSibling(i.for) ? "Rate it" : "Rate for " + esc(i.for)}</button><button type="button" class="btn big soft" data-act="thanks" data-id="${id2}">${i.thanks ? "Edit thank-you" : L.isSibling(i.for) ? "Say thanks" : "Add a note or photo"}</button>`;
+    else if (L.canRate(i)) cta = `<button type="button" class="btn big ${i.rating && i.rating.stars ? "soft" : ""}" data-act="rate" data-id="${id2}">${i.rating && i.rating.stars ? "Change rating" : L.isSibling(i.for) ? "Rate it" : "Rate for " + esc(label(i.for))}</button><button type="button" class="btn big soft" data-act="thanks" data-id="${id2}">${i.thanks ? "Edit thank-you" : L.isSibling(i.for) ? "Say thanks" : "Add a note or photo"}</button>`;
   }
   return h + (cta ? `<div class="cta"><div class="ctain">${cta}</div></div>` : "");
 }
@@ -220,22 +220,22 @@ export function viewItem(id) {
 /* ---------- add or edit a gift ---------- */
 export function forHint(r) {
   if (r === S.me) return "Goes on your own wish list. Everyone can see it, but you won't see who buys it.";
-  if (L.isSibling(r)) return `Under wraps. ${r} won't see it; only the other two will.`;
-  if (r === "Parents") return "A joint present for Mum and Dad. It counts half towards each of their budgets.";
-  return `Everyone can see ideas for ${r}.`;
+  if (L.isSibling(r)) return `Under wraps. ${label(r)} won't see it; only the others will.`;
+  if (r === "Parents") return "A joint present for Victor and Theresa. It counts half towards each of their budgets.";
+  return `Dube, Emeka and Chioma can see ideas for ${label(r)}. Toby and Oluchi can't.`;
 }
 export function viewItemForm(id, q) {
   const editing = !!id; let i = editing ? byId(id) : null;
   if (editing && !i) return notFound("That gift isn't here any more");
   if (editing && !L.canEdit(i)) return notFound("You can't change this one");
-  const forDefault = RECIPS.includes(q.get("for")) || q.get("for") === "Parents" ? q.get("for") : "Mum";
+  const forDefault = (RECIPS.includes(q.get("for")) || q.get("for") === "Parents") && L.canSee(q.get("for")) ? q.get("for") : (L.myRecips().find(r => r !== S.me) || S.me);
   i = i || { for: forDefault, title: q.get("title") || "", link: safeUrl(q.get("link") || ""), price: Number(q.get("price")) > 0 ? Number(q.get("price")) : "", note: "", image: safeUrl(q.get("image") || "") };
   const backTo = editing ? "#/item/" + esc(id) : "#/p/" + esc(i.for === "Parents" ? "Mum" : i.for);
   const img = safeUrl(i.image);
   return `<form id="itemForm" data-id="${esc(id || "")}" data-back="${backTo}" class="formpage" novalidate>
   <header class="bar"><a class="iconbtn" href="${backTo}" data-back aria-label="Cancel">${ICON.close}</a><span class="bartitle">${editing ? "Edit gift" : "Add an idea"}</span><button class="btn small" type="submit">${editing ? "Save" : "Add"}</button></header>
   <div class="fields">
-    ${editing ? `<input type="hidden" name="for" value="${esc(i.for)}">` : `<fieldset class="field"><legend>Who's it for?</legend><div class="whopick">${RECIPS.concat(["Parents"]).map(r => `<label style="--c:var(--p-${r})"><input type="radio" name="for" value="${r}" ${r === i.for ? "checked" : ""}>${avatar(r, "s")}<span>${r === S.me ? "Me" : esc(label(r))}</span></label>`).join("")}</div><p class="hint" id="forHint">${esc(forHint(i.for))}</p></fieldset>`}
+    ${editing ? `<input type="hidden" name="for" value="${esc(i.for)}">` : `<fieldset class="field"><legend>Who's it for?</legend><div class="whopick">${L.myRecips().concat(L.inCircle() ? ["Parents"] : []).map(r => `<label style="--c:var(--p-${r})"><input type="radio" name="for" value="${r}" ${r === i.for ? "checked" : ""}>${avatar(r, "s")}<span>${r === S.me ? "Me" : esc(label(r))}</span></label>`).join("")}</div><p class="hint" id="forHint">${esc(forHint(i.for))}</p></fieldset>`}
     <div class="field"><label for="f-link">Link</label><input id="f-link" name="link" type="url" inputmode="url" autocomplete="off" value="${esc(i.link || "")}" placeholder="Paste a shop link and we'll fill in the rest"><p class="hint" id="f-auto" aria-live="polite"></p></div>
     <div class="field"><label for="f-title">What is it?</label><input id="f-title" name="title" required maxlength="200" value="${esc(i.title)}" placeholder="e.g. Brass desk lamp"></div>
     <div class="two"><div class="field"><label for="f-price">Price (£)</label><input id="f-price" name="price" type="number" inputmode="decimal" min="0" step="0.01" value="${i.price === null || i.price === undefined ? "" : esc(i.price)}" placeholder="Optional" ${L.paidBack(i) ? `readonly aria-describedby="f-pricelock"` : ""}>${L.paidBack(i) ? `<small class="hint" id="f-pricelock">Locked: someone has paid back their share.</small>` : ""}</div>
@@ -288,7 +288,7 @@ export function thanksSheet(i) {
   const sib = L.isSibling(i.for);
   openSheet(`<form id="thanksForm" data-id="${esc(i.id)}" class="sheetform"><h2>${sib ? "Say thanks" : "A note or photo"}</h2>
   <p class="hint">${esc(i.title)} · ${esc(i.year)}. ${sib ? "The others will see this." : "Keep a memory of how it went down."}</p>
-  <div class="field"><label for="th-t">Message</label><textarea id="th-t" name="text" rows="3" maxlength="400" placeholder="${sib ? "Thank you! I've worn it every week" : "Mum loved it"}">${esc(t.text || "")}</textarea></div>
+  <div class="field"><label for="th-t">Message</label><textarea id="th-t" name="text" rows="3" maxlength="400" placeholder="${sib ? "Thank you! I've worn it every week" : "Theresa loved it"}">${esc(t.text || "")}</textarea></div>
   ${S.assets ? `<div class="field"><span class="flabel">Photo</span><label class="btn soft small filebtn" style="justify-self:start">${ICON.camera}<span>${t.photo ? "Change photo" : "Add a photo"}</span><input id="th-p" type="file" accept="image/*"></label><div id="th-prev">${t.photo ? `<img src="${esc(t.photo)}" alt="" class="photo">` : ""}</div></div>` : ""}
   <p id="thErr" class="err" role="alert"></p>
   <div class="actions"><button class="btn big" type="submit">Save</button><button class="btn big soft" type="button" data-act="close">Cancel</button></div></form>`, i.for);
@@ -296,8 +296,8 @@ export function thanksSheet(i) {
 export function rankSheet(r) {
   S.rankDraft = L.myPicks(r).filter(id => L.votable(r).some(i => i.id === id)).slice(0, 3);
   const list = L.votable(r).slice().sort((a, b) => ((b.mostWanted ? 1 : 0) - (a.mostWanted ? 1 : 0)) || String(a.title).localeCompare(b.title));
-  openSheet(`<form id="rankForm" data-r="${esc(r)}" class="sheetform"><h2>Your top 3 for ${esc(r)}</h2>
-  <p class="hint">Tap your favourite first, then your second and third. The idea with the most votes between you becomes the top pick.${L.isSibling(r) ? ` ${esc(r)} never sees this.` : ""}</p>
+  openSheet(`<form id="rankForm" data-r="${esc(r)}" class="sheetform"><h2>Your top 3 for ${esc(label(r))}</h2>
+  <p class="hint">Tap your favourite first, then your second and third. The idea with the most votes between you becomes the top pick.${L.isSibling(r) ? ` ${esc(label(r))} never sees this.` : ""}</p>
   <div class="ranklist">${list.map(i => { const k = S.rankDraft.indexOf(i.id); return `<button type="button" class="rankopt ${k >= 0 ? "on" : ""}" data-act="rankpick" data-id="${esc(i.id)}"><span class="rk">${k >= 0 ? k + 1 : ""}</span>${picture(i, "thumb")}<span class="htext"><b>${esc(i.title)}</b>${i.price ? `<span>${quid(i.price)}</span>` : ""}</span></button>`; }).join("")}</div>
   <p id="rkErr" class="err" role="alert"></p>
   <div class="actions"><button class="btn big" type="submit">Save</button>${L.myPicks(r).length ? `<button class="btn big soft" type="button" data-act="rankclear" data-r="${esc(r)}">Clear my votes</button>` : `<button class="btn big soft" type="button" data-act="close">Cancel</button>`}</div></form>`, r);

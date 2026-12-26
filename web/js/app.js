@@ -1,5 +1,5 @@
 /* Ribbon: routing, rendering and every action. Pages live in views-*.js, the rules in logic.js. */
-import { S, PEOPLE, RECIPS, BUDGETED, NOW_YEAR, esc, label, poss, safeUrl, host, stamp, byId, store, todayDate } from "./state.js";
+import { S, PEOPLE, RECIPS, BUDGETED, NOW_YEAR, PLAN_2027, esc, label, poss, safeUrl, host, stamp, byId, store, todayDate } from "./state.js";
 import * as L from "./logic.js";
 import { ICON, toast, closeSheet, sheetOpen, takeSkipPop, go, confetti, wrapFx, startSnow } from "./ui.js";
 import * as G from "./views-gifts.js";
@@ -24,8 +24,8 @@ function resolve({ seg, q }) {
   if (a === "item" && b) return { name: "item", id: b, html: () => G.viewItem(b) };
   if (a === "add") return { name: "itemform", form: true, isNew: true, html: () => G.viewItemForm(null, q) };
   /* Names in an address are checked against the family before they reach a page. */
-  if (a === "profile" && RECIPS.includes(b) && c === "edit") return { name: "profileform", form: true, html: () => Y.viewProfileForm(b, q) };
-  if (a === "profile" && RECIPS.includes(b)) return { name: "profile", html: () => Y.viewProfile(b) };
+  if (a === "profile" && RECIPS.includes(b) && L.canSee(b) && c === "edit") return { name: "profileform", form: true, html: () => Y.viewProfileForm(b, q) };
+  if (a === "profile" && RECIPS.includes(b) && L.canSee(b)) return { name: "profile", html: () => Y.viewProfile(b) };
   if (a === "money" && b === "rules" && c === "edit") return { name: "rulesform", form: true, html: () => M.viewRulesForm(q) };
   if (a === "money" && b === "rules") return { name: "rules", html: M.viewRules };
   if (a === "money" && b === "activity") return { name: "activity", html: M.viewActivity };
@@ -233,7 +233,7 @@ async function aiIdeas(r, hint) {
   const wish = S.items.filter(i => i.for === r && i.status !== "bought" && !i.hiddenByOwner).map(i => ({ item: i.title, note: i.note || undefined, price: i.price || undefined, mostWanted: !!i.mostWanted }));
   const past = S.items.filter(i => i.for === r && i.status === "bought").map(i => ({ year: i.year, item: i.title, price: i.price, rating: i.rating ? { stars: i.rating.stars, notes: i.rating.tags, comment: i.rating.comment } : "not rated" }));
   const bi = L.budgetInfo(r), sp = L.spendFor(r), bd = L.bdayInfo(r);
-  const prompt = `You help a UK family pick presents. Suggest 6 specific gift ideas for ${r} (${L.isSibling(r) ? "an adult sibling" : "a parent"}).
+  const prompt = `You help a UK family pick presents. Suggest 6 specific gift ideas for ${label(r)} (${L.isSibling(r) ? "an adult in the family" : "a parent"}).
 Use their sizes and favourites, their wish list, and especially how they rated past gifts: lean towards what scored 4-5 stars and away from what scored 1-2 or was tagged "Not my style", "Wrong size" or "Already had one".
 Avoid anything in their "Not keen on" list. Do not repeat anything already on the wish list or already given.${bd && bd.soon ? ` Their birthday is in ${bd.days} days, so birthday-appropriate ideas are welcome.` : ""} Mix price points, mostly within the budget left. Prices in GBP, rough.${hint ? `\nThe person asking added this steer, which takes priority: "${hint.replace(/["\n]/g, " ")}"` : ""}
 Return ONLY a JSON array of 6 objects: {"title": short product or experience name, "why": one sentence linking it to their tastes, "price_gbp": number, "where": a UK shop or "experience"}.
@@ -269,8 +269,8 @@ async function exportExcel(btn) {
       return { "Year": Number(i.year), "Occasion": i.occasion === "birthday" ? "Birthday" : "Christmas", "For": label(i.for), "Gift": i.title, "Status": hideStatus ? "On my wish list" : i.status === "bought" ? (L.isGiven(i) ? "Given" : "Bought") : i.status === "claimed" ? "Claimed" : "Idea", "Price (£)": i.price == null ? "" : Number(i.price), "Paid by": hideStatus ? "" : (i.paidBy || ""), "Rating (out of 5)": i.rating && i.rating.stars ? i.rating.stars : "", "Rating notes": i.rating ? [(i.rating.tags || []).join(", "), i.rating.comment || ""].filter(Boolean).join(" · ") : "", "Notes": i.note || "", "Link": i.link || "" };
     });
     const pays = S.payments.slice().sort((a, b) => String(a.date).localeCompare(String(b.date))).map(p => ({ "Year": Number(p.year), "Date": p.date || "", "From": p.from, "To": p.to, "Amount (£)": Number(p.amount), "Note": p.note || "" }));
-    const bal = [...Lg.transfers.map(t => ({ "Year": S.year, "Who pays": t.from, "Who gets paid": t.to, "Amount (£)": Math.round(t.amt * 100) / 100 })), ...(Lg.transfers.length ? [] : [{ "Year": S.year, "Who pays": "Everyone's square", "Who gets paid": "", "Amount (£)": 0 }])];
-    const budgets = BUDGETED.map(r => { const bi = L.budgetInfo(r), sp = L.spendFor(r); const hideIt = S.me === r && L.isSibling(r); return { "Year": S.year, "Person": r, "Budget (£)": bi.total, "Spent (£)": hideIt ? "Hidden" : Math.round(sp.bought * 100) / 100 }; });
+    const bal = [...Lg.transfers.filter(t => L.inCircle() || t.from === S.me || t.to === S.me).map(t => ({ "Year": S.year, "Who pays": t.from, "Who gets paid": t.to, "Amount (£)": Math.round(t.amt * 100) / 100 })), ...(Lg.transfers.length ? [] : [{ "Year": S.year, "Who pays": "Everyone's square", "Who gets paid": "", "Amount (£)": 0 }])];
+    const budgets = L.myRecips().map(r => { const bi = L.budgetInfo(r), sp = L.spendFor(r); const hideIt = S.me === r && L.isSibling(r); return { "Year": S.year, "Person": r, "Budget (£)": bi.total, "Spent (£)": hideIt ? "Hidden" : Math.round(sp.bought * 100) / 100 }; });
     const wb = X.utils.book_new();
     [["Gifts", gifts], ["Payments", pays], ["Who owes whom", bal], ["Budgets", budgets]].forEach(([n, rows]) => { const ws = X.utils.json_to_sheet(rows.length ? rows : [{ "Note": "Nothing yet" }]); ws["!cols"] = Object.keys(rows[0] || { Note: 1 }).map(k => ({ wch: Math.min(48, Math.max(10, k.length + 2)) })); X.utils.book_append_sheet(wb, ws, n); });
     const buf = X.write(wb, { bookType: "xlsx", type: "array" });
@@ -360,7 +360,7 @@ document.addEventListener("click", async ev => {
   if (a === "claim" && it) { if (await write(() => items().doc(id).update({ status: "claimed", claimedBy: S.me, updatedAt: stamp() }))) { toast("It's yours to get. Nobody else will buy it."); confetti(40); } return; }
   if (a === "unclaim" && it) { await write(() => items().doc(id).update({ status: "idea", claimedBy: "", paidBy: "", updatedAt: stamp() })); return; }
   if (a === "bought" && it) { G.boughtSheet(it); return; }
-  if (a === "given" && it) { if (await write(() => items().doc(id).update({ given: true, givenAt: stamp(), updatedAt: stamp() }))) { if (L.isSibling(it.for)) toast(it.for + " can now see and rate it."); else { toast("Marked as given. How did " + label(it.for) + " find it?"); setTimeout(() => { const i2 = byId(id); if (i2 && L.canRate(i2)) G.rateSheet(i2); }, 500); } } return; }
+  if (a === "given" && it) { if (await write(() => items().doc(id).update({ given: true, givenAt: stamp(), updatedAt: stamp() }))) { if (L.isSibling(it.for)) toast(label(it.for) + " can now see and rate it."); else { toast("Marked as given. How did " + label(it.for) + " find it?"); setTimeout(() => { const i2 = byId(id); if (i2 && L.canRate(i2)) G.rateSheet(i2); }, 500); } } return; }
   if (a === "sharepaid" && it) { const sh = L.sharesOf(it).find(s => s.p === t.dataset.p); if (!sh || !it.paidBy || t.disabled || L.sharePayment(it, sh.p)) return; t.disabled = true;
     if (await write(() => S.db.collection("payments").add({ year: Number(it.year), from: sh.p, to: it.paidBy, amount: Math.round(sh.amt * 100) / 100, itemId: it.id, note: "Share of " + it.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() }))) toast((sh.p === S.me ? "Your" : sh.p + "'s") + " share is marked as paid"); else t.disabled = false; return; }
   if (a === "shareunpaid" && it) { /* removes every copy, so a double-tapped save can't keep it marked as paid */
@@ -403,7 +403,7 @@ document.addEventListener("click", async ev => {
   if (a === "aiadd") {
     const x = S.ai && S.ai.ideas && S.ai.ideas[Number(t.dataset.k)]; if (!x || x.added) return; const r = S.ai.r;
     const body = { year: S.year, for: r, title: String(x.title).slice(0, 200), link: "", price: Number(x.price_gbp) > 0 ? Math.round(Number(x.price_gbp) * 100) / 100 : null, note: String(x.why || "").slice(0, 200), mostWanted: false, status: "idea", claimedBy: "", paidBy: "", addedBy: S.me || "", createdAt: stamp(), updatedAt: stamp() };
-    if (await write(() => items().add(body))) { x.added = true; render(); toast(L.isSibling(r) ? `Saved under wraps. ${r} won't see it.` : `Added to ${r}'s list`); }
+    if (await write(() => items().add(body))) { x.added = true; render(); toast(L.isSibling(r) ? `Saved under wraps. ${label(r)} won't see it.` : `Added to ${poss(r)} list`); }
     return;
   }
 
@@ -415,6 +415,13 @@ document.addEventListener("click", async ev => {
   if (a === "tidykeepall") { const ids = L.oldIdeas().map(i => i.id); for (const x of ids) { await write(() => items().doc(x).update({ reviewedYear: S.year })); const i2 = byId(x); if (i2) i2.reviewedYear = S.year; } closeSheet(); toast("Kept all " + ids.length); render(); return; }
 
   /* money */
+  if (a === "plan2027") { /* fills the form with the agreed plan; nothing is sent until Send */
+    const f = t.closest("form"); if (!f) return;
+    Object.entries(PLAN_2027.budgets).forEach(([r, v]) => { const el = f.elements["b-" + r]; if (el) el.value = v; });
+    Object.entries(PLAN_2027.splits).forEach(([r, sp]) => L.payersFor(r).forEach(p => { const el = f.elements[`s-${r}-${p}`]; if (el) el.value = Number(sp[p]) || 0; }));
+    if (f.elements.fromYear) f.elements.fromYear.value = "2027"; if (f.elements.carry) f.elements.carry.checked = true;
+    if (f.elements.note && !f.elements.note.value) f.elements.note.value = "Toby and Oluchi join: £500 each from 2027";
+    M.updateSums(); toast("Filled in. Check it, then tap Send."); return; }
   if (a === "pairall") { const pr = L.pairOf(t.dataset.me || S.me, t.dataset.o); if (!pr || t.disabled) return; if (!confirmTap(t, "Tap again to mark all as paid")) return;
     const open = pr.lines.filter(l => l.kind === "item" && !l.paid); t.disabled = true;
     let ok = true; for (const l of open) { if (L.sharePayment(l.i, l.from)) continue; ok = await write(() => S.db.collection("payments").add({ year: Number(l.i.year), from: l.from, to: l.to, amount: Math.round(l.amt * 100) / 100, itemId: l.i.id, note: "Share of " + l.i.title, date: stamp().slice(0, 10), by: S.me || "", createdAt: stamp() })) && ok; }
@@ -497,7 +504,7 @@ document.addEventListener("submit", async ev => {
     Object.assign(body, { year: S.year, status: "idea", claimedBy: "", paidBy: "", addedBy: S.me || "", createdAt: stamp() });
     if (await write(() => items().add(body), err)) {
       const surprise = L.isSibling(d.for) && d.for !== S.me, home = "#/p/" + (d.for === "Parents" ? "Mum" : d.for) + (surprise ? "/surprises" : "");
-      location.replace(home); toast(d.for === S.me ? "Added to your wish list" : surprise ? `Saved under wraps for ${d.for}` : `Added to ${poss(d.for)} list`);
+      location.replace(home); toast(d.for === S.me ? "Added to your wish list" : surprise ? `Saved under wraps for ${label(d.for)}` : `Added to ${poss(d.for)} list`);
     }
     return;
   }
@@ -572,13 +579,18 @@ document.addEventListener("submit", async ev => {
   }
   if (f.id === "payForm") {
     const err = $("#pErr"), amount = Math.round(Number(d.amount) * 100) / 100;
-    if (d.from === d.to) { err.textContent = "Pick two different people."; return; } if (!(amount > 0)) { err.textContent = "Enter an amount."; return; }
+    if (d.from === d.to) { err.textContent = "Pick two different people."; return; }
+    if (!L.inCircle() && d.from !== S.me && d.to !== S.me) { err.textContent = "You can record payments you made or received."; return; } if (!(amount > 0)) { err.textContent = "Enter an amount."; return; }
     if (await write(() => S.db.collection("payments").add({ year: S.year, from: d.from, to: d.to, amount, date: d.date || "", note: (d.note || "").trim(), by: S.me || "", createdAt: stamp() }), err)) { closeSheet(); setTimeout(() => { if (!L.ledger().transfers.length) { confetti(160); toast("Everyone's square. Nice."); } else toast("Payment saved"); }, 400); }
     return;
   }
   if (f.id === "cfgForm") {
     const err = $("#cfgErr"), budgets = {}, splits = {};
-    for (const r of RECIPS) { budgets[r] = Math.max(0, Number(d["b-" + r]) || 0); splits[r] = {}; let s = 0; for (const p of PEOPLE) { if (p === r) continue; const v = Number(d[`s-${r}-${p}`]) || 0; if (v < 0) { err.textContent = "Shares can't be negative."; return; } splits[r][p] = v; s += v; } if (Math.abs(s - 100) > 0.01) { err.textContent = `${poss(r)} shares add up to ${Math.round(s * 100) / 100}%. Make them 100%.`; return; } }
+    const cur = L.cfgFor(Number(d.fromYear) || NOW_YEAR);
+    for (const r of RECIPS) {
+      /* Rows this person can't see (Victor and Theresa, for the cousins) keep what's agreed now. */
+      if (!L.canSee(r)) { budgets[r] = Number(cur.budgets[r]) || 0; splits[r] = Object.assign({}, cur.splits[r] || {}); continue; }
+      budgets[r] = Math.max(0, Number(d["b-" + r]) || 0); splits[r] = {}; let s = 0; for (const p of L.payersFor(r)) { const v = Number(d[`s-${r}-${p}`]) || 0; if (v < 0) { err.textContent = "Shares can't be negative."; return; } splits[r][p] = v; s += v; } if (Math.abs(s - 100) > 0.01) { err.textContent = `${poss(r)} shares add up to ${Math.round(s * 100) / 100}%. Make them 100%.`; return; } }
     const replaces = f.dataset.replaces, op = L.openProposal();
     if (op && op.id !== replaces) { err.textContent = "Someone has already suggested a change. Answer that one first."; return; }
     const body = { status: "open", by: S.me, createdAt: stamp(), fromYear: Number(d.fromYear) || NOW_YEAR, budgets, splits, carry: d.carry === "on", note: (d.note || "").trim(), approvals: { [S.me]: true }, replaces: replaces || "" };
@@ -677,10 +689,11 @@ render();
   const asMap = s => { const m = {}; s.docs.forEach(d => { m[d.id] = d.data(); }); return m; };
   const H = {
     config: s => { S.config = s.exists ? s.data() : null; S.loaded.config = true; if (S.loaded.proposals) S.proposals.forEach(applyIfAgreed); },
-    items: s => { S.items = asList(s); S.loaded.items = true; },
-    payments: s => { S.payments = asList(s); S.loaded.payments = true; },
+    /* Toby and Oluchi never receive anything about Victor and Theresa, nor money that doesn't involve them. */
+    items: s => { S.items = asList(s).filter(i => L.canSee(i.for)); S.loaded.items = true; },
+    payments: s => { S.payments = asList(s).filter(p => L.inCircle() || p.from === S.me || p.to === S.me); S.loaded.payments = true; },
     proposals: s => { S.proposals = asList(s); S.loaded.proposals = true; if (S.loaded.config) S.proposals.forEach(applyIfAgreed); },
-    prefs: s => { S.prefs = asMap(s); S.loaded.prefs = true; },
+    prefs: s => { S.prefs = asMap(s); Object.keys(S.prefs).forEach(k => { if (!L.canSee(k)) delete S.prefs[k]; }); S.loaded.prefs = true; },
     profiles: s => { S.profiles = asMap(s); S.loaded.profiles = true; }
   };
   const REF = { config: () => db.doc("config/main"), items: () => db.collection("items"), payments: () => db.collection("payments"), proposals: () => db.collection("proposals").where("status", "==", "open"), prefs: () => db.collection("prefs"), profiles: () => db.collection("profiles") };
@@ -688,8 +701,8 @@ render();
     stop(); S.stale = false; S.err = "";
     timer = setTimeout(() => { S.stale = true; render(); }, 12000);
     const soft = (ref, cb) => { try { subs.push(ref.onSnapshot(cb, () => {})); } catch (e) { /* optional data */ } };
-    soft(db.collection("comments"), s => { S.comments = asList(s); render(); });
-    soft(db.collection("picks"), s => { S.picks = asList(s); render(); });
+    soft(db.collection("comments"), s => { S.comments = asList(s).filter(c => c.for ? L.canSee(c.for) : L.inCircle()); render(); });
+    soft(db.collection("picks"), s => { S.picks = asList(s).filter(x => L.canSee(x.for)); render(); });
     soft(db.collection("feedback"), s => { S.feedback = asList(s); render(); });
     soft(db.collection("accessTokens").where("uid", "==", S.uid), s => { S.tokens = asList(s); render(); });
     soft(db.doc("meta/import"), s => { S.importDone = !!s.exists; });

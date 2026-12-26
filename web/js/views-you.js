@@ -1,5 +1,5 @@
 /* Sign-in, your account, gift profiles, connections (Claude and the Chrome extension), feedback and the short intro. */
-import { S, MONTHS, esc, store } from "./state.js";
+import { S, MONTHS, FULL_NAMES, esc, label, store } from "./state.js";
 import * as L from "./logic.js";
 import { ICON, avatar } from "./ui.js";
 import { bar, backBtn } from "./views-gifts.js";
@@ -10,9 +10,9 @@ export const IS_DEV = /^%%/.test(APP_VERSION);
 /* ---------- sign-in ---------- */
 export function viewLogin() {
   const st = S.login, em = esc(st.email || "");
-  const shell = inner => `<div class="login"><div class="loginhead"><span class="brand big">${ICON.bow}Ribbon</span><h1 class="display">Gifts, sorted between the three of you.</h1><p>Wish lists, surprises, budgets and who owes whom.</p></div>${inner}</div>`;
+  const shell = inner => `<div class="login"><div class="loginhead"><span class="brand big">${ICON.bow}Ribbon</span><h1 class="display">Gifts, sorted between the five of you.</h1><p>Wish lists, surprises, budgets and who owes whom.</p></div>${inner}</div>`;
   if (!S.authReady) return shell(`<p class="hint center">Loading…</p>`);
-  if (st.step === "notallowed") return shell(`<div class="card logincard"><h2>This email isn't on the list</h2><p class="hint">You're signed in as ${esc(S.email)}, but Ribbon only opens for the three emails it was set up with. Sign out and use the one you gave Dube, or ask him to add this one.</p><button type="button" class="btn big" data-act="signout">Sign out</button></div>`);
+  if (st.step === "notallowed") return shell(`<div class="card logincard"><h2>This email isn't on the list</h2><p class="hint">You're signed in as ${esc(S.email)}, but Ribbon only opens for the emails it was set up with. Sign out and use the one you gave Dube, or ask him to add this one.</p><button type="button" class="btn big" data-act="signout">Sign out</button></div>`);
   if (st.step === "reset") return shell(`<form id="resetForm" class="card logincard"><h2>Reset your password</h2><p class="hint">We'll email you a link to choose a new one.</p>
       <div class="field"><label for="r-em">Email</label><input id="r-em" name="email" type="email" autocomplete="email" value="${em}" required></div>
       <p id="loginErr" class="err" role="alert">${esc(st.msg || "")}</p>
@@ -103,16 +103,16 @@ export function viewProfile(r) {
   const other = [p.dislikes && ["Not keen on", p.dislikes], p.text && ["Notes", p.text]].filter(Boolean);
   const any = sizes.length || likes.length || other.length || b;
   return bar(backBtn(me ? "#/you" : "#/p/" + r), "", L.canEditProfile(r) && !S.readonly ? `<a class="btn soft small" href="#/profile/${r}/edit">${ICON.edit}Edit</a>` : "") + `<div class="pad">
-  <section class="youhead" style="--c:var(--p-${r})">${avatar(r, "l")}<div><h1 class="display">${me ? "Your gift profile" : esc(r)}</h1><p class="muted">${b ? `Birthday ${b.dd} ${MONTHS[b.mm - 1]}${bi && bi.soon ? ` · in ${bi.days} day${bi.days === 1 ? "" : "s"}` : ""}` : "No birthday saved"}</p></div></section>
-  ${any ? group("Sizes", sizes) + group("Likes", likes) + group("Good to know", other) : `<p class="hint">No sizes or likes saved for ${me ? "you" : esc(r)} yet.</p>`}
-  ${L.canEditProfile(r) ? "" : `<p class="hint center">Only ${esc(r)} can change this.</p>`}</div>`;
+  <section class="youhead" style="--c:var(--p-${r})">${avatar(r, "l")}<div><h1 class="display">${me ? "Your gift profile" : esc(FULL_NAMES[r] || label(r))}</h1><p class="muted">${b ? `Birthday ${b.dd} ${MONTHS[b.mm - 1]}${bi && bi.soon ? ` · in ${bi.days} day${bi.days === 1 ? "" : "s"}` : ""}` : "No birthday saved"}</p></div></section>
+  ${any ? group("Sizes", sizes) + group("Likes", likes) + group("Good to know", other) : `<p class="hint">No sizes or likes saved for ${me ? "you" : esc(label(r))} yet.</p>`}
+  ${L.canEditProfile(r) ? "" : `<p class="hint center">Only ${esc(label(r))} can change this.</p>`}</div>`;
 }
 export function viewProfileForm(r, q) {
   if (!L.canEditProfile(r)) return viewProfile(r);
   const p = L.profileOf(r), s = p.sizes || {}, f = p.favs || {}, b = L.bdayParts(r) || {}, mine = r === S.me, onboarding = q.has("welcome");
   const backTo = onboarding ? "#/" : "#/profile/" + r;
   return `<form id="prefsForm" data-r="${esc(r)}" data-onboarding="${onboarding ? "1" : ""}" data-back="${backTo}" class="formpage" novalidate>
-  <header class="bar">${onboarding ? `<button type="button" class="btn small ghost" data-act="skipprofile">Skip</button>` : `<a class="iconbtn" href="${backTo}" data-back aria-label="Cancel">${ICON.close}</a>`}<span class="bartitle">${onboarding ? "" : mine ? "Your profile" : esc(r) + "'s profile"}</span><button class="btn small" type="submit">Save</button></header>
+  <header class="bar">${onboarding ? `<button type="button" class="btn small ghost" data-act="skipprofile">Skip</button>` : `<a class="iconbtn" href="${backTo}" data-back aria-label="Cancel">${ICON.close}</a>`}<span class="bartitle">${onboarding ? "" : mine ? "Your profile" : esc(label(r)) + "'s profile"}</span><button class="btn small" type="submit">Save</button></header>
   <div class="fields">
   ${onboarding ? `<div class="welcome"><h1 class="display">Welcome, ${esc(S.me)}.</h1><p>First, a few details so the others can get your presents right. Fill in what you can; you can change it any time.</p></div>` : `<p class="hint">Everyone in the family can see this.</p>`}
   <fieldset class="field"><legend>Birthday</legend><div class="two"><div class="field"><label for="pf-dd">Day</label><select id="pf-dd" name="bd"><option value="">–</option>${Array.from({ length: 31 }, (_, k) => `<option ${b.dd === k + 1 ? "selected" : ""}>${k + 1}</option>`).join("")}</select></div>
@@ -146,11 +146,11 @@ export const INTRO = [
   { art: "people", title: "Pick who you're shopping for", body: "Everyone has a list. Open a person to see what they've asked for, and what the rest of you are planning." },
   { art: "steps", title: "Claim it, buy it, give it", body: "Tap “I'll get this” so nobody buys the same thing. Mark it as bought, and the cost is shared out for you." },
   { art: "lock", title: "Under wraps stays under wraps", body: "You only ever see your own wish list. What the others suggest or buy for you stays hidden until it's given." },
-  { art: "money", title: "Money sorts itself out", body: "Ribbon keeps track of who owes whom, in the fewest payments. Budgets and splits only change when all three of you agree." }
+  { art: "money", title: "Money sorts itself out", body: "Ribbon keeps track of who owes whom, in the fewest payments. Budgets and splits only change when all five of you agree." }
 ];
 export function introHtml(k) {
   const st = INTRO[k], last = k === INTRO.length - 1;
-  const art = { people: `<div class="introart">${["Mum", "Dad", "Dube", "Chioma"].filter(r => r !== S.me).slice(0, 3).map(r => avatar(r, "l")).join("")}</div>`,
+  const art = { people: `<div class="introart">${L.myRecips().filter(r => r !== S.me).slice(0, 3).map(r => avatar(r, "l")).join("")}</div>`,
     steps: `<div class="introart"><ol class="steps"><li class="done"><span class="dot">${ICON.check}</span>Idea</li><li class="now"><span class="dot"></span>Claimed</li><li><span class="dot"></span>Bought</li><li><span class="dot"></span>Given</li></ol></div>`,
     lock: `<div class="introart"><span class="bigicon">${ICON.lock}</span></div>`, money: `<div class="introart"><span class="bigicon">${ICON.pound}</span></div>` }[st.art];
   return `<div class="intro-scrim"><div class="introcard" role="dialog" aria-modal="true" aria-labelledby="introTitle">${art}

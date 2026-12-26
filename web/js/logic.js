@@ -1,6 +1,6 @@
 /* The rules of Ribbon: who can see what, how budgets and splits work, who owes whom, birthdays and voting.
    Pure functions over the shared state (no DOM), covered by tests/logic.test.js. */
-import { S, PEOPLE, RECIPS, BUDGETED, DEFAULT_CONFIG, APP_START, MONTHS, byId, todayDate, label } from "./state.js";
+import { S, PEOPLE, CIRCLE, PARENTS, RECIPS, BUDGETED, DEFAULT_CONFIG, APP_START, OVERSPEND_CAP, MONTHS, byId, todayDate, label, canSeeFor, recipsFor } from "./state.js";
 
 /* ---------- settings: a history of entries, each applying from a year onwards ---------- */
 export function cfgHistory() {
@@ -19,7 +19,7 @@ export function cfgFor(y) {
   best = Object.assign({}, best, { carry: standingCarry() });
   if (!(best.splits || {}).Parents) {
     const m = (best.splits || {}).Mum || {}, d = (best.splits || {}).Dad || {}; const par = {};
-    PEOPLE.forEach(p => { par[p] = Math.round(((Number(m[p]) || 0) + (Number(d[p]) || 0)) / 2 * 10) / 10; });
+    CIRCLE.forEach(p => { par[p] = Math.round(((Number(m[p]) || 0) + (Number(d[p]) || 0)) / 2 * 10) / 10; });
     best = Object.assign({}, best, { splits: Object.assign({}, best.splits, { Parents: par }) });
   }
   return best;
@@ -28,13 +28,18 @@ export const cfg = () => cfgFor(S.year);
 
 /* ---------- who can see what ---------- */
 export const isSibling = r => PEOPLE.includes(r);
+/* Victor and Theresa (and their joint presents) are only for the circle: Dube, Emeka and Chioma. */
+export const isParentGift = r => PARENTS.includes(r) || r === "Parents";
+export const inCircle = (who = S.me) => !who || CIRCLE.includes(who);
+export const canSee = r => canSeeFor(S.me, r);
+export const myRecips = () => recipsFor(S.me);
 /* Your own list hides what the others are planning. */
 export const hiddenFor = r => !!S.me && S.me === r && isSibling(r);
 /* A joint present for Mum & Dad shows on both of their lists. */
 export const isFor = (i, r) => i.for === r || (i.for === "Parents" && (r === "Mum" || r === "Dad"));
-export function yearItems() { return S.items.filter(i => Number(i.year) === S.year); }
+export function yearItems() { return S.items.filter(i => Number(i.year) === S.year && canSee(i.for)); }
 /* Lists: this year's items plus anything from earlier years that was never bought. */
-export function listItems() { return S.items.filter(i => Number(i.year) === S.year || (i.status !== "bought" && Number(i.year) < S.year)); }
+export function listItems() { return S.items.filter(i => canSee(i.for) && (Number(i.year) === S.year || (i.status !== "bought" && Number(i.year) < S.year))); }
 /* On your own list you only see ideas you added yourself (or imported ones), never others' suggestions or ones you removed. */
 export function visibleOnOwn(i) { return !i.hiddenByOwner && (!i.addedBy || i.addedBy === i.for); }
 export const isSurprise = i => isSibling(i.for) && !visibleOnOwn(i);
@@ -42,7 +47,7 @@ export function shownItems(r) { const all = listItems().filter(i => isFor(i, r))
 export function isGiven(i) { return i.status === "bought" && !!i.given; }
 /* Can the signed-in person know this item exists at all? Their own list shows only what they asked for,
    plus anything that has been given to them. */
-export function visibleToMe(i) { return !(S.me === i.for && isSibling(i.for)) || visibleOnOwn(i) || isGiven(i); }
+export function visibleToMe(i) { if (!canSee(i.for)) return false; return !(S.me === i.for && isSibling(i.for)) || visibleOnOwn(i) || isGiven(i); }
 /* On my own list I see the wish but none of its progress. */
 export const progressHidden = i => hiddenFor(i.for) && !isGiven(i);
 /* You can change an idea unless it's a wish someone else wrote for themselves. */
@@ -51,19 +56,19 @@ export function canEdit(i) {
   if (i.for === S.me) return visibleOnOwn(i);
   return !isSibling(i.for) || !visibleOnOwn(i) || !i.addedBy;
 }
-export const canEditProfile = r => r === S.me || !isSibling(r);
+export const canEditProfile = r => r === S.me || (isParentGift(r) && inCircle());
 export function canRate(i) { return isGiven(i) && (isSibling(i.for) ? S.me === i.for : !!S.me); }
 
 /* ---------- budgets ---------- */
 export function shareOf(i, r) { return i.for === r ? 1 : (i.for === "Parents" && (r === "Mum" || r === "Dad")) ? 0.5 : 0; }
 export function spentIn(r, y) { return S.items.filter(i => shareOf(i, r) && i.status === "bought" && Number(i.year) === y).reduce((a, i) => a + (Number(i.price) || 0) * shareOf(i, r), 0); }
-/* Carry-over (when switched on): an overspend comes off next year's budget straight away, capped at 25%.
+/* Carry-over (when switched on): an overspend comes off next year's budget straight away, capped at £50.
    An underspend (including a year with nothing bought) is added in full, from 1 January of the new year. Years before the app started don't carry. */
 export function budgetFor(r, y, depth = 0) {
   const base = Number(cfgFor(y).budgets[r]) || 0; let carry = 0, pending = 0;
   if (cfgFor(y).carry && y > APP_START && depth < 30) {
     const prev = budgetFor(r, y - 1, depth + 1); const diff = Math.round((prev.total - spentIn(r, y - 1)) * 100) / 100;
-    if (diff < 0) carry = Math.max(diff, -Math.round(0.25 * base * 100) / 100);
+    if (diff < 0) carry = Math.max(diff, -OVERSPEND_CAP);
     else if (todayDate() >= new Date(y, 0, 1)) carry = diff;
     else pending = diff;
   }
@@ -87,7 +92,7 @@ const pen = v => Math.round((Number(v) || 0) * 100) / 100;
 export const moneyItem = i => i.status === "bought" && PEOPLE.includes(i.paidBy) && Number(i.price) > 0;
 /* Every payment settling one person's share of a gift, newest first. Normally one. */
 export function sharePayments(i, p) {
-  if (!i || !i.id || !i.paidBy || p === i.paidBy) return [];
+  if (!i || !i.id || !i.paidBy || p === i.paidBy || !canSeeFor(p, i.for)) return [];
   return S.payments.filter(x => x.itemId === i.id && x.from === p && x.to === i.paidBy).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
 }
 export function sharePayment(i, p) { return sharePayments(i, p)[0]; }
@@ -95,7 +100,7 @@ export function sharesOf(i) {
   const sp = cfgFor(Number(i.year)).splits[i.for] || {}; const tot = Object.values(sp).reduce((a, b) => a + (Number(b) || 0), 0) || 100;
   const price = pen(i.price), out = PEOPLE.filter(p => Number(sp[p]) > 0).map(p => ({ p, pct: Number(sp[p]) / tot * 100, amt: pen(price * Number(sp[p]) / tot) }));
   if (!(i.status === "bought" && PEOPLE.includes(i.paidBy))) return out;
-  PEOPLE.forEach(p => { const pm = sharePayment(i, p); if (!pm) return;
+  PEOPLE.forEach(p => { if (!canSeeFor(p, i.for)) return; /* the cousins never have a share of Victor and Theresa's presents */ const pm = sharePayment(i, p); if (!pm) return;
     const s = out.find(x => x.p === p); if (s) Object.assign(s, { amt: pen(pm.amount), locked: true }); else out.push({ p, pct: 0, amt: pen(pm.amount), locked: true }); });
   const mine = out.find(s => s.p === i.paidBy), others = out.filter(s => s.p !== i.paidBy).reduce((a, s) => a + s.amt, 0);
   if (mine) mine.amt = pen(Math.max(0, price - others));
@@ -193,16 +198,18 @@ export function tasteFor(r) {
 export const STAGES = [["ordered", "Ordered"], ["arrived", "Arrived"], ["wrapped", "Wrapped"]];
 export function sortedFor(r) { return S.items.some(i => i.status === "bought" && Number(i.year) === S.year && i.occasion !== "birthday" && isFor(i, r)); }
 export function xmasProgress() {
-  const others = BUDGETED.filter(r => r !== S.me);
-  const bought = S.items.filter(i => i.status === "bought" && Number(i.year) === S.year && i.occasion !== "birthday" && i.for !== S.me);
+  const others = myRecips().filter(r => r !== S.me);
+  const bought = S.items.filter(i => i.status === "bought" && Number(i.year) === S.year && i.occasion !== "birthday" && i.for !== S.me && canSee(i.for));
   return { others, done: others.filter(sortedFor), post: bought.filter(i => (i.stage || "ordered") === "ordered").length, toWrap: bought.filter(i => i.stage === "arrived").length, wrapped: bought.filter(i => i.stage === "wrapped").length };
 }
 
 /* ---------- old ideas carried over from earlier years ---------- */
-export function oldIdeas() { return S.items.filter(i => i.status !== "bought" && Number(i.year) < S.year && Number(i.reviewedYear) !== S.year && (i.for !== S.me || !isSibling(i.for) || visibleOnOwn(i))); }
+export function oldIdeas() { return S.items.filter(i => canSee(i.for) && i.status !== "bought" && Number(i.year) < S.year && Number(i.reviewedYear) !== S.year && (i.for !== S.me || !isSibling(i.for) || visibleOnOwn(i))); }
 
 /* ---------- top-3 voting: each buyer ranks up to 3 gifts per person (3, 2, 1 points) ---------- */
-export function votersFor(r) { return PEOPLE.filter(p => p !== r); }
+/* Who chips in for presents for r: everyone else who can see r's presents. */
+export function payersFor(r) { return PEOPLE.filter(p => p !== r && canSeeFor(p, r)); }
+export function votersFor(r) { return PEOPLE.filter(p => p !== r && canSeeFor(p, r)); }
 export function pickDocId(r, voter) { return S.year + "_" + r + "_" + voter; }
 export function myPicks(r) { const d = S.picks.find(x => x.id === pickDocId(r, S.me)); return d && Array.isArray(d.ids) ? d.ids : []; }
 export function votable(r) { return listItems().filter(i => i.for === r && i.status !== "bought" && !i.hiddenByOwner); }
@@ -219,8 +226,8 @@ export function needsMyOk(p) { return !!(p && S.me && !(p.approvals || {})[S.me]
 /* What a proposal would change, as plain data: [{kind, who, from, to}] */
 export function proposalDiff(p) {
   const cur = cfgFor(Number(p.fromYear)); const out = [];
-  BUDGETED.forEach(r => { const a = Number(cur.budgets[r]) || 0, b = Number((p.budgets || {})[r]) || 0; if (a !== b) out.push({ kind: "budget", who: r, from: a, to: b }); });
-  RECIPS.forEach(r => { const a = cur.splits[r] || {}, b = (p.splits || {})[r] || {}; const payers = PEOPLE.filter(x => x !== r); if (payers.some(x => (Number(a[x]) || 0) !== (Number(b[x]) || 0))) out.push({ kind: "split", who: r, from: payers.map(x => [x, Number(a[x]) || 0]), to: payers.map(x => [x, Number(b[x]) || 0]) }); });
+  myRecips().forEach(r => { const a = Number(cur.budgets[r]) || 0, b = Number((p.budgets || {})[r]) || 0; if (a !== b) out.push({ kind: "budget", who: r, from: a, to: b }); });
+  myRecips().forEach(r => { const a = cur.splits[r] || {}, b = (p.splits || {})[r] || {}; const payers = PEOPLE.filter(x => x !== r && canSeeFor(x, r)); if (payers.some(x => (Number(a[x]) || 0) !== (Number(b[x]) || 0))) out.push({ kind: "split", who: r, from: payers.map(x => [x, Number(a[x]) || 0]), to: payers.map(x => [x, Number(b[x]) || 0]) }); });
   if (!!cur.carry !== !!p.carry) out.push({ kind: "carry", from: !!cur.carry, to: !!p.carry });
   return out;
 }
@@ -229,12 +236,12 @@ export function proposalDiff(p) {
 export function inbox() {
   const out = []; if (!S.me) return out;
   const pr = openProposal();
-  if (needsMyOk(pr)) out.push({ k: "prop-" + pr.id, tone: "gold", title: `${pr.by} suggested new budgets or splits`, body: "It only applies once all three of you accept.", act: "Review", href: "#/money/rules" });
+  if (needsMyOk(pr)) out.push({ k: "prop-" + pr.id, tone: "gold", title: `${pr.by} suggested new budgets or splits`, body: "It only applies once all five of you accept.", act: "Review", href: "#/money/rules" });
   const tmg = toMarkGiven();
   if (tmg.length) out.push({ k: "mg-" + tmg.map(i => i.id).join("."), title: tmg.length === 1 ? `Has ${tmg[0].title} been given?` : `${tmg.length} gifts you bought are past their day`, body: tmg.length === 1 ? `Mark it as given so ${label(tmg[0].for)} can ${isSibling(tmg[0].for) ? "see and rate it" : "have it in their history"}.` : "Mark them as given so they can be rated.", act: "Open", href: "#/item/" + tmg[0].id });
   const toRate = receivedFor(S.me).filter(i => !(i.rating && i.rating.stars)).length;
   if (toRate) out.push({ k: "rate-" + toRate, title: toRate === 1 ? "You've got a gift to rate" : `You've got ${toRate} gifts to rate`, body: "It helps everyone choose better next time.", act: "Rate", href: "#/p/" + S.me + "/received" });
-  RECIPS.map(x => ({ x, b: bdayInfo(x) })).filter(o => o.b && o.b.soon).sort((a, b) => a.b.days - b.b.days).forEach(({ x, b }) => {
+  myRecips().map(x => ({ x, b: bdayInfo(x) })).filter(o => o.b && o.b.soon).sort((a, b) => a.b.days - b.b.days).forEach(({ x, b }) => {
     const claimed = listItems().filter(i => i.for === x && (i.status === "claimed" || (i.status === "bought" && i.occasion === "birthday" && Number(i.year) === b.year))).length;
     out.push({ k: "bd-" + x + "-" + b.year + "-" + (b.days === 0 ? "day" : b.urgent ? "wk" : "mo"), who: x, tone: b.urgent ? "warn" : "", title: bdayText(x), body: x === S.me ? "Make sure your wish list is up to date." : claimed ? `${b.label}. ${claimed} gift${claimed === 1 ? "" : "s"} claimed so far.` : `${b.label}. Nothing claimed yet.`, act: x === S.me ? "My list" : "See list", href: "#/p/" + x });
   });
@@ -253,7 +260,7 @@ export function searchItems(q) {
   q = String(q || "").trim().toLowerCase(); if (q.length < 2) return [];
   return S.items.filter(i => visibleToMe(i) && [i.title, i.note, i.link].join(" ").toLowerCase().includes(q)).sort((a, b) => Number(b.year) - Number(a.year)).slice(0, 40);
 }
-export function exportable(i) { if (!(S.me === i.for && isSibling(i.for))) return true; return isGiven(i) || (visibleOnOwn(i) && i.status !== "bought"); }
+export function exportable(i) { if (!canSee(i.for)) return false; if (!(S.me === i.for && isSibling(i.for))) return true; return isGiven(i) || (visibleOnOwn(i) && i.status !== "bought"); }
 
 /* What a bought gift was for: Christmas, a birthday that has just gone, or the next birthday. */
 export function occOptions(r) {
@@ -282,6 +289,7 @@ export function pairs() {
   const lines = moneyLines(), out = [];
   for (let x = 0; x < PEOPLE.length; x++) for (let y = x + 1; y < PEOPLE.length; y++) {
     const a = PEOPLE[x], b = PEOPLE[y]; let bal = 0; /* bal > 0 means a owes b */
+    if (!inCircle() && a !== S.me && b !== S.me) continue; /* the cousins only see what involves them */
     const mine = lines.filter(l => (l.from === a && l.to === b) || (l.from === b && l.to === a));
     if (!mine.length) continue;
     mine.forEach(l => { bal += (l.from === a ? 1 : -1) * owed(l); });
@@ -321,3 +329,5 @@ export function notifications(seen) {
   S.seen = keep; return res;
 }
 export const unreadCount = () => notifications().filter(n => n.unread).length;
+/* "A", "A and B", "A, B and C" */
+export function listNames(xs) { xs = xs.map(label); return xs.length < 2 ? xs.join("") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
