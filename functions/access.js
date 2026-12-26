@@ -2,16 +2,31 @@
    The app keeps surprises secret in the browser; a key has to keep them secret on the server, so every read is
    filtered for the key's owner (the "viewer"). Pure functions, no Firebase, so they can be unit tested.
    The visibility and budget rules mirror web/js/logic.js; tests/access.test.js checks the two agree. */
-const { PEOPLE, RECIPS, daysUntil } = require("./lib");
+const { PEOPLE, RECIPS, CIRCLE, NAMES, canSeeFor, isParentGift, daysUntil } = require("./lib");
 
 const TARGETS = RECIPS.concat(["Parents"]);
 const isSibling = r => PEOPLE.includes(r);
-const label = r => r === "Parents" ? "Mum & Dad" : r;
+const label = r => NAMES[r] || r;
+/* Victor and Theresa are stored as Mum and Dad; either name finds them. */
+function resolve(raw, viewer) {
+  const s = String(raw || "").trim().toLowerCase(); if (!s) return "";
+  if (s === "me") return viewer || "";
+  if (/^((mum|theresa)\s*(&|and)\s*(dad|victor)|(victor|dad)\s*(&|and)\s*(theresa|mum)|both parents|parents)$/.test(s)) return "Parents";
+  return TARGETS.find(r => r.toLowerCase() === s || String(NAMES[r] || "").toLowerCase() === s) || "";
+}
+/* Toby and Oluchi never see anything about Victor and Theresa: the data is cut before any rule runs. */
+const targetsFor = viewer => TARGETS.filter(r => canSeeFor(viewer, r));
+const recipsFor = viewer => RECIPS.filter(r => canSeeFor(viewer, r));
+function forViewer(viewer, world) {
+  const prefs = {}; Object.entries((world && world.prefs) || {}).forEach(([k, v]) => { if (canSeeFor(viewer, k)) prefs[k] = v; });
+  return Object.assign({}, world, { items: ((world && world.items) || []).filter(i => canSeeFor(viewer, i.for)), prefs });
+}
+function needVisible(viewer, r) { if (!canSeeFor(viewer, r)) throw new Error(`Unknown person. Use one of: ${recipsFor(viewer).map(label).join(", ")}.`); }
 const isGiven = i => i.status === "bought" && !!i.given;
 /* On your own list you only see ideas you added yourself (or imported ones), never others' suggestions or ones you removed. */
 const visibleOnOwn = i => !i.hiddenByOwner && (!i.addedBy || i.addedBy === i.for);
 const isMine = (viewer, i) => viewer === i.for && isSibling(i.for);
-function canSee(viewer, i) { return !isMine(viewer, i) || visibleOnOwn(i) || isGiven(i); }
+function canSee(viewer, i) { if (!canSeeFor(viewer, i.for)) return false; return !isMine(viewer, i) || visibleOnOwn(i) || isGiven(i); }
 const progressHidden = (viewer, i) => isMine(viewer, i) && !isGiven(i);
 const isFor = (i, r) => i.for === r || (i.for === "Parents" && (r === "Mum" || r === "Dad"));
 const inList = (i, year) => Number(i.year) === year || (i.status !== "bought" && Number(i.year) < year);
@@ -40,7 +55,7 @@ function pastGiftsFor(viewer, items, person) {
 }
 function search(viewer, items, query) {
   const q = String(query || "").trim().toLowerCase(); if (q.length < 2) return [];
-  return items.filter(i => canSee(viewer, i) && [i.title, i.note, i.link].join(" ").toLowerCase().includes(q)).slice(0, 40).map(i => describe(viewer, i));
+  return items.filter(i => canSeeFor(viewer, i.for) && canSee(viewer, i) && [i.title, i.note, i.link].join(" ").toLowerCase().includes(q)).slice(0, 40).map(i => describe(viewer, i));
 }
 
 /* ---------- budgets (settings are a history of entries, each applying from a year onwards) ---------- */
@@ -56,7 +71,7 @@ function budgetFor(config, items, r, y, today, depth = 0) {
   const c = cfgFor(config, y), base = Number((c.budgets || {})[r]) || 0; let carry = 0;
   if (c.carry && y > 2026 && depth < 30) {
     const diff = round2(budgetFor(config, items, r, y - 1, today, depth + 1) - spentIn(items, r, y - 1));
-    if (diff < 0) carry = Math.max(diff, -round2(0.25 * base)); else if (today.y >= y) carry = diff;
+    if (diff < 0) carry = Math.max(diff, -50); else if (today.y >= y) carry = diff;
   }
   return round2(base + carry);
 }
@@ -75,10 +90,12 @@ function birthday(prefs, person, today) {
   const [mm, dd] = b.split("-").map(Number); return { month: mm, day: dd, days_away: daysUntil(mm, dd, today) };
 }
 function people(viewer, world, today) {
-  return RECIPS.map(r => ({ name: r, relation: r === viewer ? "you" : isSibling(r) ? "sibling" : "parent", birthday: birthday(world.prefs, r, today), ideas_on_list: giftsFor(viewer, world.items, r, today.y).filter(g => g.status !== "bought" && g.status !== "given").length }));
+  world = forViewer(viewer, world);
+  return recipsFor(viewer).map(r => ({ name: r, display_name: label(r), relation: r === viewer ? "you" : isSibling(r) ? "sibling" : "parent", birthday: birthday(world.prefs, r, today), ideas_on_list: giftsFor(viewer, world.items, r, today.y).filter(g => g.status !== "bought" && g.status !== "given").length }));
 }
 /* Everything needed to choose a present for one person. */
 function brief(viewer, world, person, today) {
+  needVisible(viewer, person); world = forViewer(viewer, world);
   const year = today.y, total = budgetFor(world.config, world.items, person, year, today), spent = round2(spentIn(world.items, person, year)), mine = person === viewer;
   return {
     person, relation: mine ? "you" : isSibling(person) ? "sibling" : "parent", year,
@@ -99,8 +116,8 @@ function clean(s, max) { return String(s == null ? "" : s).replace(/\s+/g, " ").
 /* Validates what a key sent and returns the item to store, or throws an Error with a message fit to show. */
 function newItem(viewer, input, now = new Date()) {
   const o = input || {}, raw = clean(o.for || o.person, 20).toLowerCase();
-  const target = TARGETS.find(r => r.toLowerCase() === raw) || (/^(mum\s*(&|and)\s*dad|both parents)$/.test(raw) ? "Parents" : raw === "me" ? viewer : "");
-  if (!target) throw new Error(`Who is it for? Use one of: ${TARGETS.map(label).join(", ")}.`);
+  const target = resolve(raw, viewer);
+  if (!target || !canSeeFor(viewer, target)) throw new Error(`Who is it for? Use one of: ${targetsFor(viewer).map(label).join(", ")}.`);
   const title = clean(o.title, 200); if (!title) throw new Error("Give the idea a name.");
   const link = o.link ? httpUrl(o.link) : ""; if (o.link && !link) throw new Error("That link doesn't look right. It should start with https://");
   const n = o.price_gbp === undefined ? o.price : o.price_gbp, price = n === undefined || n === null || n === "" ? null : round2(n);
@@ -139,8 +156,9 @@ function standing(viewer, world, today, person, occasion, year) {
   return { yours, others_sorting: others, ideas_to_pick_from: ideas, budget_left_gbp: round2(total - spent) };
 }
 function upcoming(viewer, world, today, days = 60) {
+  world = forViewer(viewer, world);
   days = Math.max(1, Math.min(366, Number(days) || 60)); const out = [];
-  for (const r of RECIPS) {
+  for (const r of recipsFor(viewer)) {
     const b = ((world.prefs || {})[r] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) continue;
     const [mm, dd] = b.split("-").map(Number), n = nextDate(mm, dd, today); if (n.days_away > days) continue;
     const e = { occasion: "birthday", person: r, relation: r === viewer ? "you" : isSibling(r) ? "sibling" : "parent", date: n.date, days_away: n.days_away };
@@ -150,8 +168,8 @@ function upcoming(viewer, world, today, days = 60) {
   }
   const x = nextDate(12, 25, today);
   if (x.days_away <= days) out.push({ occasion: "christmas", date: x.date, days_away: x.days_away,
-    people: RECIPS.filter(r => r !== viewer && r !== "Dad").map(r => r === "Mum"
-      ? Object.assign({ person: "Mum & Dad" }, standing(viewer, world, today, "Mum", "christmas", x.year))
+    people: recipsFor(viewer).filter(r => r !== viewer && r !== "Dad").map(r => r === "Mum"
+      ? Object.assign({ person: label("Parents") }, standing(viewer, world, today, "Mum", "christmas", x.year))
       : Object.assign({ person: r }, standing(viewer, world, today, r, "christmas", x.year))) });
   const toGive = world.items.filter(i => i.status === "bought" && !i.given && (i.paidBy || i.claimedBy) === viewer).filter(i => {
     let mm = 12, dd = 25; if (i.occasion === "birthday") { const b = ((world.prefs || {})[i.for] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) return false; [mm, dd] = b.split("-").map(Number); }
@@ -166,9 +184,9 @@ function canEditItem(viewer, i) { if (i.for === viewer) return visibleOnOwn(i); 
 /* A gift by id, or by words in its title (optionally only for one person). */
 function findGift(viewer, items, ref, person, today) {
   const q = clean(ref, 200); if (!q) throw new Error("Say which gift: its id from Ribbon, or words from its name.");
-  const seen = items.filter(i => canSee(viewer, i));
+  const seen = items.filter(i => canSeeFor(viewer, i.for) && canSee(viewer, i));
   const byId = seen.find(i => i.id === q); if (byId) return byId;
-  const who = person ? TARGETS.find(r => r.toLowerCase() === String(person).toLowerCase()) : null;
+  const who = person ? resolve(person, viewer) || null : null;
   const low = q.toLowerCase(); let hits = seen.filter(i => (!who || isFor(i, who)) && String(i.title || "").toLowerCase().includes(low));
   const current = hits.filter(i => inList(i, today.y) || (i.status === "bought" && Number(i.year) >= today.y - 1)); if (current.length) hits = current;
   if (!hits.length) throw new Error(`No gift matching "${q}"${who ? " for " + label(who) : ""}. Use get_gift_brief or search_gifts to find it.`);
@@ -183,10 +201,11 @@ function defaultOccasion(world, item, today) {
 }
 /* Returns { kind: "update"|"delete"|"prefs", id?, person?, patch?, summary } or throws an Error fit to show. */
 function planChange(viewer, world, today, action, a) {
+  world = forViewer(viewer, world);
   a = a || {};
   if (action === "update_profile") {
-    const r = TARGETS.find(x => x !== "Parents" && x.toLowerCase() === String(a.person || "").toLowerCase()); if (!r) throw new Error(`Whose profile? One of: ${RECIPS.join(", ")}.`);
-    if (!(r === viewer || !isSibling(r))) throw new Error(`Only ${r} can change ${r}'s own profile.`);
+    const r = resolve(a.person, viewer); if (!r || r === "Parents" || !canSeeFor(viewer, r)) throw new Error(`Whose profile? One of: ${recipsFor(viewer).map(label).join(", ")}.`);
+    if (!(r === viewer || (isParentGift(r) && CIRCLE.includes(viewer)))) throw new Error(`Only ${label(r)} can change ${label(r)}'s own profile.`);
     const cur = (world.prefs || {})[r] || {}, patch = {};
     if (a.sizes && typeof a.sizes === "object") { patch.sizes = Object.assign({}, cur.sizes || {}); for (const k of SIZE_KEYS) if (a.sizes[k] != null) patch.sizes[k] = clean(a.sizes[k], 80); }
     if (a.likes && typeof a.likes === "object") { patch.favs = Object.assign({}, cur.favs || {}); for (const k of FAV_KEYS) if (a.likes[k] != null) patch.favs[k] = clean(a.likes[k], 200); }
@@ -259,4 +278,4 @@ function planChange(viewer, world, today, action, a) {
   throw new Error("Unknown change.");
 }
 
-module.exports = { upcoming, planChange, findGift, canEditItem, TARGETS, label, canSee, describe, giftsFor, pastGiftsFor, search, cfgFor, budgetFor, people, brief, newItem, whereItWent, duplicateOf, visibleOnOwn, isGiven };
+module.exports = { forViewer, targetsFor, recipsFor, resolve, needVisible, upcoming, planChange, findGift, canEditItem, TARGETS, label, canSee, describe, giftsFor, pastGiftsFor, search, cfgFor, budgetFor, people, brief, newItem, whereItWent, duplicateOf, visibleOnOwn, isGiven };

@@ -1,6 +1,15 @@
 /* Pure helpers for the Ribbon functions (no Firebase imports, so they can be unit tested). */
-const PEOPLE = ["Emeka", "Dube", "Chioma"];
-const RECIPS = ["Emeka", "Dube", "Chioma", "Mum", "Dad"];
+const PEOPLE = ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"];
+/* Victor and Theresa's presents are only for these three; Toby and Oluchi never hear about them. */
+const CIRCLE = ["Emeka", "Dube", "Chioma"];
+const PARENTS = ["Mum", "Dad"];
+const RECIPS = PEOPLE.concat(PARENTS);
+const NAMES = { Mum: "Theresa", Dad: "Victor", Parents: "Victor & Theresa" };
+const nameOf = r => NAMES[r] || r;
+const isParentGift = r => PARENTS.includes(r) || r === "Parents";
+const canSeeFor = (viewer, r) => !viewer || !isParentGift(r) || CIRCLE.includes(viewer);
+/* Who may hear about presents for r. */
+const audience = r => isParentGift(r) ? CIRCLE.slice() : PEOPLE.slice();
 
 /* "a@x.com:Dube, b@y.com:Emeka" -> { "a@x.com": "Dube", ... } */
 function parseAllowed(s) {
@@ -26,7 +35,7 @@ function daysUntil(mm, dd, t) {
   let next = Date.UTC(t.y, mm - 1, dd); if (next < today) next = Date.UTC(t.y + 1, mm - 1, dd);
   return Math.round((next - today) / 864e5);
 }
-const others = r => PEOPLE.filter(p => p !== r);
+const others = r => audience(r).filter(p => p !== r);
 
 /* Which reminders go out today. prefs: { Emeka: { birthday: "09-14" }, ... } */
 function dailyMessages(prefs, t) {
@@ -35,9 +44,9 @@ function dailyMessages(prefs, t) {
     const b = (prefs[r] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) continue;
     const [mm, dd] = b.split("-").map(Number);
     const n = daysUntil(mm, dd, t);
-    if (n === 30 || n === 7) msgs.push({ to: others(r), tag: `bday-${r}-${n}`, title: `${r}'s birthday is in ${n} days`, body: n === 7 ? "One week to go. Check the list and claim something." : "Plenty of time. Have a look at the list in Ribbon." });
+    if (n === 30 || n === 7) msgs.push({ to: others(r), tag: `bday-${r}-${n}`, title: `${nameOf(r)}'s birthday is in ${n} days`, body: n === 7 ? "One week to go. Check the list and claim something." : "Plenty of time. Have a look at the list in Ribbon." });
     if (n === 0) {
-      msgs.push({ to: others(r), tag: `bday-${r}-0`, title: `It's ${r}'s birthday today 🎂`, body: "Don't forget to say happy birthday." });
+      msgs.push({ to: others(r), tag: `bday-${r}-0`, title: `It's ${nameOf(r)}'s birthday today 🎂`, body: "Don't forget to say happy birthday." });
       if (PEOPLE.includes(r)) msgs.push({ to: [r], tag: `bday-${r}-me`, title: `Happy birthday, ${r}! 🎉`, body: "Have a great day." });
     }
   }
@@ -56,25 +65,25 @@ function givenReminders(items, prefs, t) {
     let mm = 12, dd = 25;
     if (i.occasion === "birthday") { const b = (prefs[i.for] || {}).birthday; if (!/^\d{2}-\d{2}$/.test(b || "")) continue; [mm, dd] = b.split("-").map(Number); }
     const since = Math.round((today - Date.UTC(Number(i.year), mm - 1, dd)) / 864e5);
-    if ([1, 3, 7].includes(since)) out.push({ to: [buyer], tag: "given-" + i.title, title: `Has ${i.title} been given?`, body: `Mark it as given in Ribbon so ${i.for} can ${PEOPLE.includes(i.for) ? "see and rate it" : "have it in their history"}.` });
+    if ([1, 3, 7].includes(since)) out.push({ to: [buyer], tag: "given-" + i.title, title: `Has ${i.title} been given?`, body: `Mark it as given in Ribbon so ${nameOf(i.for)} can ${PEOPLE.includes(i.for) ? "see and rate it" : "have it in their history"}.` });
   }
   return out;
 }
 
 /* Who hears about a new comment: everyone except the writer and the person the gift is for (it's a surprise). */
-function commentRecipients(c) { return PEOPLE.filter(p => p !== c.by && p !== c.for); }
+function commentRecipients(c) { return audience(c.for).filter(p => p !== c.by && p !== c.for); }
 
 function itemUpdateMessages(before, after) {
   const msgs = [];
   if (!before.thanks && after.thanks && after.thanks.by) {
-    msgs.push({ to: PEOPLE.filter(p => p !== after.thanks.by), tag: "thanks-" + after.title, title: `${after.thanks.by} said thank you`, body: `For ${after.title || "their gift"}: ${String(after.thanks.text || "").slice(0, 120)}` });
+    msgs.push({ to: audience(after.for).filter(p => p !== after.thanks.by), tag: "thanks-" + after.title, title: `${after.thanks.by} said thank you`, body: `For ${after.title || "their gift"}: ${String(after.thanks.text || "").slice(0, 120)}` });
   }
   if (!before.given && after.given && PEOPLE.includes(after.for)) {
     msgs.push({ to: [after.for], tag: "given", title: "You've got a gift to see 🎁", body: "Open Ribbon to see it and give it a rating." });
   }
   if (!before.rating && after.rating && after.rating.by) {
     const giver = after.paidBy || after.claimedBy;
-    const to = PEOPLE.filter(p => p !== after.rating.by && (!giver || p === giver));
+    const to = audience(after.for).filter(p => p !== after.rating.by && (!giver || p === giver));
     if (to.length) msgs.push({ to, tag: "rating", title: `${after.rating.by} rated ${after.title || "a gift"}`, body: `${"★".repeat(Number(after.rating.stars) || 0)}${after.rating.comment ? " " + String(after.rating.comment).slice(0, 100) : ""}` });
   }
   return msgs;
@@ -154,4 +163,4 @@ function cleanShare(title, text, url) {
   return { link, title: t.replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim().slice(0, 140) };
 }
 
-module.exports = { parseProduct, isPrivateHost, isPrivateIp, cleanShare, PEOPLE, RECIPS, parseAllowed, londonToday, daysUntil, dailyMessages, givenReminders, commentRecipients, itemUpdateMessages };
+module.exports = { parseProduct, isPrivateHost, isPrivateIp, cleanShare, PEOPLE, CIRCLE, PARENTS, NAMES, nameOf, isParentGift, canSeeFor, audience, RECIPS, parseAllowed, londonToday, daysUntil, dailyMessages, givenReminders, commentRecipients, itemUpdateMessages };

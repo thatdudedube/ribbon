@@ -115,7 +115,7 @@ exports.onProposalUpdate = onDocumentUpdated("proposals/{id}", async e => {
 });
 exports.onComment = onDocumentCreated("comments/{id}", async e => {
   const c = e.data && e.data.data(); if (!c) return;
-  await notify(L.commentRecipients(c), { tag: "comment-" + c.itemId, title: `${c.by} commented on a gift for ${c.for}`, body: String(c.text || "").slice(0, 140) });
+  await notify(L.commentRecipients(c), { tag: "comment-" + c.itemId, title: `${c.by} commented on a gift for ${L.nameOf(c.for)}`, body: String(c.text || "").slice(0, 140) });
 });
 exports.onItemUpdate = onDocumentUpdated("items/{id}", async e => {
   for (const m of L.itemUpdateMessages(e.data.before.data() || {}, e.data.after.data() || {})) await notify(m.to, m);
@@ -178,12 +178,12 @@ exports.api = onRequest({ timeoutSeconds: 30 }, async (req, res) => {
   try {
     const who = await keyOwner(req); if (!who) { res.status(401).json({ error: BAD_KEY }); return; }
     const route = req.method + " " + (req.path.replace(/\/k\/[^/]+/, "").replace(/\/+$/, "") || "/"), today = L.londonToday();
-    if (route === "GET /me") { res.json({ name: who.name, year: today.y, people: A.TARGETS.map(r => ({ id: r, name: r === who.name ? "Me" : A.label(r), surprise: L.PEOPLE.includes(r) && r !== who.name })) }); return; }
+    if (route === "GET /me") { res.json({ name: who.name, year: today.y, people: A.targetsFor(who.name).map(r => ({ id: r, name: r === who.name ? "Me" : A.label(r), surprise: L.PEOPLE.includes(r) && r !== who.name })) }); return; }
     if (route === "POST /items") {
       const body = jsonBody(req) || {}; let item;
       try { item = A.newItem(who.name, Object.assign({}, body, { via: "extension" })); } catch (e) { res.status(400).json({ error: e.message }); return; }
       item.year = today.y;
-      const dup = body.allowDuplicate ? null : A.duplicateOf(who.name, (await world()).items, item, today.y);
+      const dup = body.allowDuplicate ? null : A.duplicateOf(who.name, A.forViewer(who.name, await world()).items, item, today.y);
       if (dup) { res.status(409).json({ error: `This looks like “${dup.title}”, which is already on that list.`, duplicate: true }); return; }
       let id; try { id = await addItem(who, item); } catch (e) { res.status(429).json({ error: e.message }); return; }
       res.status(201).json({ id, title: item.title, for: A.label(item.for), where: A.whereItWent(who.name, item) }); return;
@@ -199,7 +199,7 @@ exports.mcp = onRequest({ timeoutSeconds: 60 }, async (req, res) => {
   try {
     const who = await keyOwner(req);
     if (!who) { res.set("WWW-Authenticate", 'Bearer realm="Ribbon"'); res.status(401).json({ jsonrpc: "2.0", id: null, error: { code: -32001, message: BAD_KEY } }); return; }
-    let cache; const ctx = { viewer: who.name, today: L.londonToday(), world: () => cache || (cache = world()), addItem: item => addItem(who, item),
+    let cache; const ctx = { viewer: who.name, today: L.londonToday(), world: () => cache || (cache = world().then(w => A.forViewer(who.name, w))), addItem: item => addItem(who, item),
       updateItem: async (id, patch) => { await countEdit(who); await db.collection("items").doc(id).update(JSON.parse(JSON.stringify(Object.assign({}, patch, { updatedAt: new Date().toISOString() })))); cache = null; },
       deleteItem: async id => { await countEdit(who); await db.collection("items").doc(id).delete(); cache = null; },
       setPrefs: async (person, patch) => { await countEdit(who); const ref = db.doc("prefs/" + person), cur = await ref.get();

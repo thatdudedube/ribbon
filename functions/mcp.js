@@ -23,7 +23,7 @@ function change(name, title, description, properties, required, destructive = fa
       if (plan.kind === "prefs") await ctx.setPrefs(plan.person, plan.patch); else if (plan.kind === "delete") await ctx.deleteItem(plan.id); else await ctx.updateItem(plan.id, plan.patch);
       return { done: true, change: plan.summary }; } };
 }
-const person = { type: "string", enum: RECIPS, description: "Whose list. One of the family members." };
+const person = { type: "string", enum: RECIPS, description: "Whose list. One of the family members. Mum is Theresa and Dad is Victor." };
 const TOOLS = [
   { name: "list_people", title: "List the family",
     description: "Everyone gifts are bought for, with birthdays and how many ideas are on each list. Start here if you don't know who the user means.",
@@ -40,7 +40,7 @@ const TOOLS = [
   { name: "add_gift_idea", title: "Save a gift idea",
     description: "Save an idea to someone's list in Ribbon. For a sibling it is saved as a surprise they cannot see; for a parent it goes on their shared list; for the user it goes on their own wish list. Only call this once the user has said they want it saved. Include a link to the exact product when you have one.",
     inputSchema: { type: "object", properties: {
-      person: { type: "string", enum: A.TARGETS, description: "Who it's for. \"Parents\" means one joint present for Mum and Dad." },
+      person: { type: "string", enum: A.TARGETS, description: "Who it's for. \"Parents\" means one joint present for Victor (Dad) and Theresa (Mum)." },
       title: { type: "string", description: "Short product or experience name, e.g. \"Brass desk lamp\"." },
       price_gbp: { type: "number", description: "Price in pounds, if known." },
       link: { type: "string", description: "https link to the product page." },
@@ -76,7 +76,7 @@ const TOOLS = [
     { person: { type: "string", enum: RECIPS }, sizes: { type: "object", description: "Any of: tops, trousers, shoes, dress, otherSizes." }, likes: { type: "object", description: "Any of: colours, brands, hobbies, scents." },
       dislikes: { type: "string" }, notes: { type: "string" }, birthday: { type: "string", description: "MM-DD, e.g. 09-14." } }, ["person"])
 ];
-function needPerson(p) { const r = RECIPS.find(x => x.toLowerCase() === String(p || "").toLowerCase()); if (!r) throw new Error(`Unknown person. Use one of: ${RECIPS.join(", ")}.`); return r; }
+function needPerson(p) { const r = A.resolve(p); if (!r || r === "Parents") throw new Error(`Unknown person. Use one of: ${RECIPS.join(", ")}.`); return r; }
 
 const rpcError = (id, code, message) => ({ jsonrpc: "2.0", id: id === undefined ? null : id, error: { code, message } });
 /* One JSON-RPC message in, one response out (or null for a notification, which gets no reply). */
