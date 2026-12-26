@@ -3,7 +3,7 @@
    seeded with made-up gifts, so the app can be tried (and screenshotted) without an account.
    ?demo=Chioma signs in as someone else; ?demo&tour shows the first-run intro; ?demo&proposal adds a pending budget change. */
 const q = new URLSearchParams(location.search);
-const ME = ["Emeka", "Dube", "Chioma"].find(n => n.toLowerCase() === String(q.get("demo") || "").toLowerCase()) || "Emeka";
+const ME = ["Emeka", "Dube", "Chioma", "Toby", "Oluchi"].find(n => n.toLowerCase() === String(q.get("demo") || "").toLowerCase()) || "Emeka";
 const img = name => new URL("demo/img/" + name + ".svg", location.href).href;
 const Y = new Date().getFullYear();
 const at = (d = 0) => new Date(Date.now() - d * 864e5).toISOString();
@@ -14,8 +14,8 @@ const shop = (host, slug) => "https://www." + host + "/p/" + slug;
 
 const SEED = {
   config: [{ id: "main", data: { history: [{ fromYear: 0, carry: true,
-    budgets: { Emeka: 330, Dube: 330, Chioma: 330, Mum: 150, Dad: 150 },
-    splits: { Emeka: { Dube: 70, Chioma: 30 }, Dube: { Emeka: 70, Chioma: 30 }, Chioma: { Emeka: 50, Dube: 50 }, Mum: { Emeka: 35, Dube: 35, Chioma: 30 }, Dad: { Emeka: 40, Dube: 40, Chioma: 20 }, Parents: { Emeka: 37.5, Dube: 37.5, Chioma: 25 } } }] } }],
+    budgets: { Emeka: 330, Dube: 330, Chioma: 330, Toby: 330, Oluchi: 330, Mum: 150, Dad: 150 },
+    splits: { Emeka: { Dube: 70, Chioma: 30 }, Dube: { Emeka: 70, Chioma: 30 }, Chioma: { Emeka: 50, Dube: 50 }, Toby: { Dube: 32.5, Emeka: 32.5, Oluchi: 21, Chioma: 14 }, Oluchi: { Dube: 30, Emeka: 30, Toby: 24, Chioma: 16 }, Mum: { Emeka: 35, Dube: 35, Chioma: 30 }, Dad: { Emeka: 40, Dube: 40, Chioma: 20 }, Parents: { Emeka: 37.5, Dube: 37.5, Chioma: 25 } } }] } }],
   items: [
     /* Mum */
     item({ for: "Mum", title: "Stoneware mug set, terracotta", price: 38, image: img("mugs"), link: shop("lakeland.co.uk", "stoneware-mugs"), note: "Set of four" }),
@@ -34,6 +34,11 @@ const SEED = {
     item({ for: "Dube", title: "Hand coffee grinder", price: 89, image: img("grinder"), link: shop("pactcoffee.com", "hand-grinder") }),
     item({ for: "Dube", title: "Record player, walnut", price: 149, image: img("turntable"), link: shop("richersounds.com", "turntable"), addedBy: "Chioma", note: "He's been borrowing mine" }),
     item({ for: "Dube", title: "West African cookbook", price: 26, image: img("cookbook"), link: shop("waterstones.com", "cookbook"), addedBy: "Emeka" }),
+    /* Toby and Oluchi */
+    item({ for: "Toby", title: "Football boots, firm ground", price: 85, note: "UK 9" }),
+    item({ for: "Toby", title: "Wireless earbuds", price: 59, addedBy: "Dube" }),
+    item({ for: "Oluchi", title: "Hair styling tool", price: 70, mostWanted: true }),
+    item({ for: "Oluchi", title: "Candle-making kit", price: 32, addedBy: "Chioma" }),
     /* Chioma */
     item({ for: "Chioma", title: "35mm film camera", price: 95, image: img("camera"), link: shop("analoguewonderland.co.uk", "35mm-camera"), mostWanted: true }),
     item({ for: "Chioma", title: "Rose and amber perfume, 50ml", price: 82, image: img("perfume"), link: shop("spacenk.com", "rose-amber") }),
@@ -66,7 +71,7 @@ const SEED = {
   profiles: ["Emeka", "Dube", "Chioma"].map(id => ({ id, data: { tutorialDone: !q.has("tour") } })),
   proposals: q.has("proposal") ? [{ id: "prop1", data: { status: "open", by: "Dube", createdAt: at(1), fromYear: Y + 1, note: "Prices have gone up", approvals: { Dube: true }, carry: true,
     budgets: { Emeka: 350, Dube: 350, Chioma: 350, Mum: 175, Dad: 175 },
-    splits: { Emeka: { Dube: 70, Chioma: 30 }, Dube: { Emeka: 70, Chioma: 30 }, Chioma: { Emeka: 50, Dube: 50 }, Mum: { Emeka: 35, Dube: 35, Chioma: 30 }, Dad: { Emeka: 40, Dube: 40, Chioma: 20 }, Parents: { Emeka: 37.5, Dube: 37.5, Chioma: 25 } } } }] : [],
+    splits: { Emeka: { Dube: 70, Chioma: 30 }, Dube: { Emeka: 70, Chioma: 30 }, Chioma: { Emeka: 50, Dube: 50 }, Toby: { Dube: 32.5, Emeka: 32.5, Oluchi: 21, Chioma: 14 }, Oluchi: { Dube: 30, Emeka: 30, Toby: 24, Chioma: 16 }, Mum: { Emeka: 35, Dube: 35, Chioma: 30 }, Dad: { Emeka: 40, Dube: 40, Chioma: 20 }, Parents: { Emeka: 37.5, Dube: 37.5, Chioma: 25 } } } }] : [],
   picks: [{ id: Y + "_Dad_Dube", data: { year: Y, for: "Dad", voter: "Dube", ids: ["d7", "d9"], at: at(3) } }],
   comments: [
     { id: "c1", data: { itemId: "d7", for: "Dad", by: "Dube", text: "These are £20 cheaper at Richer Sounds this week.", at: at(4) } },
