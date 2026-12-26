@@ -39,7 +39,7 @@ function viewConnect(msg) {
     <a class="link center" href="${esc(APP)}#/you/connect" target="_blank" rel="noopener">Open Ribbon</a>`;
   document.getElementById("key").focus();
 }
-function whoHint(p) { return !p ? "" : p.name === "Me" ? "Goes on your own wish list." : p.surprise ? `A surprise: ${p.name} won't see it.` : p.id === "Parents" ? "One joint present for Mum and Dad." : `Goes on ${p.name}'s list.`; }
+function whoHint(p) { return !p ? "" : p.name === "Me" ? "Goes on your own wish list." : p.surprise ? `A surprise: ${p.name} won't see it.` : p.id === "Parents" ? `One joint present for ${p.name}.` : `Goes on ${p.name}'s list.`; }
 function viewAdd(msg, dupe) {
   const p = state.product, img = p.images[state.shot] || p.image || "";
   root.innerHTML = `${head(`<button type="button" class="link" id="disconnect">Disconnect</button>`)}
